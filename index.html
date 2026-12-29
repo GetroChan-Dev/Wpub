@@ -1,0 +1,599 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#111315">
+    <title>Gather — group chat</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <main class="app-shell">
+      <aside class="app-sidebar" aria-label="Main navigation">
+        <div class="sidebar-brand" aria-label="Gather workspace">
+          <span class="brand-mark" aria-hidden="true">G</span>
+          <span class="brand-copy"><strong>Gather</strong><small>GROUP CHAT</small></span>
+        </div>
+        <span class="sidebar-label">Workspace</span>
+        <nav class="sidebar-nav" aria-label="Workspace">
+          <button class="nav-item is-active" type="button" data-view-target="chat" aria-label="Chat" aria-current="page">
+            <span class="nav-icon" aria-hidden="true">#</span><span>Chat</span>
+          </button>
+          <button class="nav-item" type="button" data-view-target="voice" aria-label="Voice">
+            <span class="nav-icon" aria-hidden="true">♫</span><span>Voice</span>
+          </button>
+          <button class="nav-item" type="button" data-view-target="members" aria-label="Members">
+            <span class="nav-icon" aria-hidden="true">◎</span><span>Members</span>
+          </button>
+          <button class="nav-item" type="button" data-view-target="search" aria-label="Search messages">
+            <span class="nav-icon" aria-hidden="true">⌕</span><span>Search</span>
+          </button>
+          <button class="nav-item" type="button" data-view-target="inbox" aria-label="Direct messages">
+            <span class="nav-icon" aria-hidden="true">✉</span><span>Inbox</span>
+          </button>
+          <button class="nav-item" type="button" data-view-target="notifications" aria-label="Notifications">
+            <span class="nav-icon" aria-hidden="true">♢</span><span>Alerts</span><span class="nav-count" id="notification-count" hidden></span>
+          </button>
+          <button class="nav-item" type="button" data-view-target="moderation" data-min-role="moderator" aria-label="Moderation" hidden>
+            <span class="nav-icon" aria-hidden="true">⚑</span><span>Moderation</span>
+          </button>
+          <button class="nav-item" type="button" data-view-target="admin" data-min-role="admin" aria-label="Admin settings" hidden>
+            <span class="nav-icon" aria-hidden="true">⚙</span><span>Admin settings</span>
+          </button>
+          <button class="nav-item" type="button" data-view-target="audit" data-min-role="admin" aria-label="Audit logs" aria-controls="audit-view" aria-expanded="false" hidden>
+            <span class="nav-icon" aria-hidden="true">≡</span><span>Audit logs</span>
+          </button>
+        </nav>
+        <div class="sidebar-footer">
+          <span class="sidebar-label">Your access</span>
+          <strong id="current-role-summary">Guest</strong>
+          <span>Permissions are protected by the database.</span>
+        </div>
+      </aside>
+
+      <div class="workspace">
+        <section class="chat-panel" aria-label="Group chat">
+          <header class="chat-header">
+            <div class="channel-title">
+              <span class="channel-hash">#</span>
+              <div>
+                <label class="visually-hidden" for="channel-select">Chat channel</label>
+                <select class="channel-select" id="channel-select" aria-label="Chat channel">
+                  <option value="00000000-0000-4000-8000-000000000001">the-commons</option>
+                </select>
+                <p>Group chat</p>
+              </div>
+            </div>
+            <div class="user-card">
+              <div class="avatar avatar-current" id="sidebar-avatar">?</div>
+              <div class="user-card-copy">
+                <strong id="sidebar-name">Guest</strong>
+                <span id="connection-state">Not signed in</span>
+              </div>
+              <button class="icon-button" id="change-password-button" type="button" aria-label="Change password" title="Change password" hidden>⚿</button>
+              <button class="icon-button sign-out-button" id="sign-out-button" type="button" aria-label="Sign out" title="Sign out" hidden>↗</button>
+            </div>
+          </header>
+          <div class="voice-audio-output" id="voice-audio-output" aria-hidden="true"></div>
+
+          <section class="workspace-view chat-view" id="chat-view" aria-label="Chat">
+            <div class="account-notice" id="account-notice" role="status" hidden></div>
+            <section class="pinned-messages" id="pinned-messages" aria-label="Pinned messages" hidden></section>
+            <div class="messages" id="messages" aria-live="polite" aria-label="Messages">
+              <div class="loading-state" id="loading-state">
+                <span class="loading-spinner" aria-hidden="true"></span>
+                <span>Getting the conversation started…</span>
+              </div>
+            </div>
+            <form class="composer" id="message-form">
+              <div class="composer-notice" id="composer-notice" role="status" hidden></div>
+              <div class="typing-indicator" id="typing-indicator" aria-live="polite" hidden></div>
+              <div class="attachment-selection" id="attachment-selection" hidden>
+                <span id="attachment-selection-name"></span>
+                <button class="icon-button" id="clear-attachment-button" type="button" aria-label="Remove attachment">×</button>
+              </div>
+              <div class="composer-box">
+                <label class="visually-hidden" for="message-input">Write a message</label>
+                <textarea id="message-input" rows="1" maxlength="2000" placeholder="Write something good…" disabled></textarea>
+                <div class="composer-tools">
+                  <span class="composer-hint" id="composer-hint">Sign in to join the conversation</span>
+                  <input id="message-attachment-input" type="file" accept="image/jpeg,image/png,image/gif,image/webp,application/pdf,text/plain,text/csv,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,video/mp4,video/webm,video/quicktime" hidden>
+                  <button class="secondary-button attach-button" id="message-attachment-button" type="button" aria-label="Attach a file" title="Attach a file" disabled>＋</button>
+                  <button class="send-button" type="submit" aria-label="Send message" disabled>↑</button>
+                </div>
+              </div>
+            </form>
+          </section>
+
+          <section class="workspace-view page-view" id="voice-view" aria-labelledby="voice-title" hidden>
+            <div class="page-container voice-page">
+              <div class="page-heading">
+                <p class="eyebrow">Live audio</p>
+                <h1 id="voice-title">Voice channel</h1>
+                <p>Join a room in the selected chat channel. Everyone in the room can talk together; you’ll join muted and can turn on your microphone when ready.</p>
+              </div>
+              <section class="voice-card" aria-label="Voice room controls">
+                <div class="voice-room-heading">
+                  <span class="voice-room-mark" aria-hidden="true">♫</span>
+                  <div class="voice-room-copy">
+                    <span>VOICE ROOM</span>
+                    <h2 id="voice-room-name">General Voice</h2>
+                    <p>In #<span id="voice-channel-name">the-commons</span></p>
+                  </div>
+                  <span class="voice-status" id="voice-status" role="status">Not connected</span>
+                </div>
+                <div class="voice-room-options">
+                  <label class="form-field">
+                    <span>Voice room</span>
+                    <select id="voice-room-select">
+                      <option value="general">General Voice</option>
+                      <option value="gaming">Gaming</option>
+                      <option value="music">Music Lounge</option>
+                    </select>
+                  </label>
+                  <span class="voice-capacity" id="voice-capacity">Unlimited capacity</span>
+                </div>
+                <div class="voice-participants-heading">
+                  <h3>People in voice</h3>
+                  <span id="voice-participant-count">No one connected</span>
+                </div>
+                <div class="voice-participants" id="voice-participants" aria-live="polite">
+                  <p class="voice-empty">No one is in voice. Join to start the conversation.</p>
+                </div>
+                <div class="voice-controls">
+                  <button class="primary-button" id="voice-join-button" type="button">Join voice</button>
+                  <button class="secondary-button" id="voice-mute-button" type="button" aria-pressed="false" hidden disabled>Turn mic on</button>
+                  <button class="secondary-button" id="voice-deafen-button" type="button" aria-pressed="false" hidden>Deafen</button>
+                  <button class="danger-button" id="voice-leave-button" type="button" hidden>Leave voice</button>
+                  <button class="secondary-button" id="voice-enable-audio" type="button" hidden>Enable audio</button>
+                </div>
+                <p class="voice-hint" id="voice-hint">Voice is audio-only. Your microphone starts muted; browser permission is requested when you turn it on.</p>
+              </section>
+            </div>
+          </section>
+
+          <section class="workspace-view page-view" id="members-view" aria-labelledby="members-title" hidden>
+            <div class="page-container">
+              <div class="page-heading">
+                <p class="eyebrow">Community</p>
+                <h1 id="members-title">Members</h1>
+                <p>See who is part of this workspace and whether they are active.</p>
+              </div>
+              <section class="content-card">
+                <div class="card-heading">
+                  <h2>Everyone</h2>
+                  <span class="count-badge"><span id="member-count">0</span> members</span>
+                </div>
+                <div class="members-list" id="members-list" aria-live="polite">
+                  <span class="members-empty">Sign in to see members</span>
+                </div>
+              </section>
+              <section class="content-card profile-editor-card">
+                <div class="card-heading"><div><h2>Your profile</h2><p>Update your display name, avatar, bio, and status.</p></div></div>
+                <form class="form-grid" id="profile-form">
+                  <label class="form-field">
+                    <span>Display name</span>
+                    <input id="profile-username" type="text" maxlength="40" required>
+                  </label>
+                  <label class="form-field">
+                    <span>Custom status</span>
+                    <input id="profile-status" type="text" maxlength="80" placeholder="What are you up to?">
+                  </label>
+                  <label class="form-field profile-bio-field">
+                    <span>Bio</span>
+                    <textarea id="profile-bio" rows="3" maxlength="280" placeholder="Tell the community a little about yourself"></textarea>
+                  </label>
+                  <label class="form-field">
+                    <span>Avatar (image, max 5 MB)</span>
+                    <input id="profile-avatar-input" type="file" accept="image/jpeg,image/png,image/webp">
+                  </label>
+                  <button class="primary-button" type="submit">Save profile</button>
+                </form>
+              </section>
+            </div>
+          </section>
+
+          <section class="workspace-view page-view" id="search-view" aria-labelledby="search-title" hidden>
+            <div class="page-container">
+              <div class="page-heading">
+                <p class="eyebrow">Find a conversation</p>
+                <h1 id="search-title">Message search</h1>
+                <p>Search public channels by keyword, username, channel, or date.</p>
+              </div>
+              <section class="tool-card">
+                <form class="form-grid search-form" id="message-search-form">
+                  <label class="form-field">
+                    <span>Keyword</span>
+                    <input id="search-keyword" type="search" maxlength="100" placeholder="Search message text">
+                  </label>
+                  <label class="form-field">
+                    <span>Username</span>
+                    <input id="search-username" type="search" maxlength="40" placeholder="Search by member">
+                  </label>
+                  <label class="form-field">
+                    <span>Channel</span>
+                    <select id="search-channel"><option value="">All channels</option></select>
+                  </label>
+                  <label class="form-field">
+                    <span>After</span>
+                    <input id="search-after" type="date">
+                  </label>
+                  <label class="form-field">
+                    <span>Before</span>
+                    <input id="search-before" type="date">
+                  </label>
+                  <button class="primary-button" type="submit">Search messages</button>
+                </form>
+                <div class="search-results" id="search-results" aria-live="polite"></div>
+              </section>
+            </div>
+          </section>
+
+          <section class="workspace-view page-view" id="inbox-view" aria-labelledby="inbox-title" hidden>
+            <div class="page-container">
+              <div class="page-heading">
+                <p class="eyebrow">Private conversations</p>
+                <h1 id="inbox-title">Direct messages</h1>
+                <p>Message any member who has not blocked you.</p>
+              </div>
+              <div class="inbox-layout">
+                <section class="content-card inbox-contacts">
+                  <div class="card-heading"><h2>Start a conversation</h2></div>
+                  <label class="form-field">
+                    <span>Member</span>
+                    <select id="direct-message-target"><option value="">Choose a member</option></select>
+                  </label>
+                  <button class="primary-button" id="start-direct-message" type="button">Open direct message</button>
+                  <h2 class="inbox-subheading">Recent conversations</h2>
+                  <div class="conversation-list" id="conversation-list"></div>
+                </section>
+                <section class="content-card direct-message-panel" id="direct-message-panel">
+                  <div class="card-heading"><div><h2 id="direct-message-title">Choose a conversation</h2><p id="direct-message-subtitle">Direct messages are private to their participants.</p></div></div>
+                  <div class="direct-messages" id="direct-messages" aria-live="polite"></div>
+                  <form class="composer direct-message-composer" id="direct-message-form">
+                    <div class="attachment-selection" id="direct-attachment-selection" hidden>
+                      <span id="direct-attachment-selection-name"></span>
+                      <button class="icon-button" id="clear-direct-attachment" type="button" aria-label="Remove attachment">×</button>
+                    </div>
+                    <div class="composer-box">
+                      <label class="visually-hidden" for="direct-message-input">Write a direct message</label>
+                      <textarea id="direct-message-input" rows="1" maxlength="2000" placeholder="Write a private message…" disabled></textarea>
+                      <div class="composer-tools">
+                        <input id="direct-attachment-input" type="file" accept="image/jpeg,image/png,image/gif,image/webp,application/pdf,text/plain,text/csv,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,video/mp4,video/webm,video/quicktime" hidden>
+                        <button class="secondary-button attach-button" id="direct-attachment-button" type="button" aria-label="Attach a file" disabled>＋</button>
+                        <button class="send-button" type="submit" aria-label="Send direct message" disabled>↑</button>
+                      </div>
+                    </div>
+                  </form>
+                </section>
+              </div>
+            </div>
+          </section>
+
+          <section class="workspace-view page-view" id="notifications-view" aria-labelledby="notifications-title" hidden>
+            <div class="page-container">
+              <div class="page-heading">
+                <p class="eyebrow">Stay in the loop</p>
+                <h1 id="notifications-title">Notifications</h1>
+                <p>Mentions and replies to your messages appear here.</p>
+              </div>
+              <div class="notification-settings">
+                <label class="notification-preference"><input id="desktop-notifications" type="checkbox"> Enable browser desktop notifications</label>
+                <button class="secondary-button" id="mark-notifications-read" type="button">Mark all read</button>
+              </div>
+              <section class="notification-list content-card" id="notification-list" aria-live="polite"></section>
+            </div>
+          </section>
+          <section class="workspace-view page-view" id="moderation-view" aria-labelledby="moderation-title" hidden>
+            <div class="page-container">
+              <div class="page-heading">
+                <p class="eyebrow">Staff workspace</p>
+                <h1 id="moderation-title">Moderation</h1>
+                <p>Manage reports and member access. Actions are recorded in the audit history.</p>
+              </div>
+              <section class="tool-card">
+                <div class="card-heading">
+                  <div><h2>Member actions</h2><p>Choose a member, then apply a moderation action.</p></div>
+                </div>
+                <div class="form-grid">
+                  <label class="form-field">
+                    <span>Member</span>
+                    <select id="moderation-target"><option value="">Choose a member</option></select>
+                  </label>
+                  <label class="form-field">
+                    <span>Reason (optional)</span>
+                    <input id="moderation-reason" type="text" maxlength="500" placeholder="Reason for this action">
+                  </label>
+                  <label class="form-field duration-field">
+                    <span>Mute duration</span>
+                    <select id="mute-duration">
+                      <option value="5">5 minutes</option>
+                      <option value="60">1 hour</option>
+                      <option value="1440">24 hours</option>
+                      <option value="10080">7 days</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="button-row">
+                  <button class="primary-button" id="mute-button" type="button">Mute</button>
+                  <button class="secondary-button" id="unmute-button" type="button">Unmute</button>
+                  <button class="danger-button" id="ban-button" type="button">Ban permanently</button>
+                  <button class="secondary-button" id="unban-button" type="button">Unban</button>
+                </div>
+              </section>
+              <section class="tool-card channel-edit-card">
+                <div class="card-heading">
+                  <div><h2>Edit channel details</h2><p>Admins and moderators can update any channel’s name and description.</p></div>
+                </div>
+                <form class="form-grid" id="edit-channel-form">
+                  <label class="form-field">
+                    <span>Channel</span>
+                    <select id="edit-channel-target" required></select>
+                  </label>
+                  <label class="form-field">
+                    <span>Channel name</span>
+                    <input id="edit-channel-name" type="text" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9-]*" required>
+                  </label>
+                  <label class="form-field">
+                    <span>Description</span>
+                    <input id="edit-channel-description" type="text" maxlength="160">
+                  </label>
+                  <button class="primary-button" type="submit">Save channel</button>
+                </form>
+              </section>
+            </div>
+          </section>
+
+          <section class="workspace-view page-view" id="admin-view" aria-labelledby="admin-title" hidden>
+            <div class="page-container">
+              <div class="page-heading">
+                <p class="eyebrow">Workspace settings</p>
+                <h1 id="admin-title">Admin settings</h1>
+                <p>Manage roles, accounts, channels, and recent activity.</p>
+              </div>
+              <div class="admin-grid">
+                <section class="tool-card admin-only" id="admin-tools" hidden>
+                  <div class="card-heading"><div><h2>Assign a role</h2><p>Choose a member and set their workspace role.</p></div></div>
+                  <div class="form-grid">
+                    <label class="form-field">
+                      <span>Member</span>
+                      <select id="role-target"><option value="">Choose a member</option></select>
+                    </label>
+                    <label class="form-field">
+                      <span>Role</span>
+                      <select id="role-select">
+                        <option value="user">User</option>
+                        <option value="moderator">Moderator</option>
+                        <option value="admin">Admin</option>
+                      </select>
+                    </label>
+                  </div>
+                  <button class="primary-button" id="assign-role-button" type="button">Save role</button>
+                </section>
+
+                <section class="tool-card admin-only" hidden>
+                  <div class="card-heading"><div><h2>Create a channel</h2><p>Add a public place for a topic.</p></div></div>
+                  <form class="form-grid" id="create-channel-form">
+                    <label class="form-field">
+                      <span>Channel name</span>
+                      <input id="new-channel-name" type="text" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9-]*" placeholder="announcements" required>
+                    </label>
+                    <label class="form-field">
+                      <span>Description</span>
+                      <input id="new-channel-description" type="text" maxlength="160" placeholder="What is this channel for?">
+                    </label>
+                    <button class="primary-button" type="submit">Create channel</button>
+                  </form>
+                </section>
+
+                <section class="tool-card admin-only" hidden>
+                  <div class="card-heading"><div><h2>Create an account</h2><p>New accounts start as users and set their own password.</p></div></div>
+                  <form class="form-grid" id="create-user-form">
+                    <label class="form-field">
+                      <span>Display name</span>
+                      <input id="new-user-name" type="text" maxlength="40" placeholder="Display name" required>
+                    </label>
+                    <label class="form-field">
+                      <span>Email address</span>
+                      <input id="new-user-email" type="email" placeholder="person@example.com" required>
+                    </label>
+                    <button class="primary-button" type="submit">Create account</button>
+                  </form>
+                  <p class="credential-warning">A random password is shown once. Share it securely; the user must replace it before chatting.</p>
+                  <output class="credential-output" id="created-user-credentials" aria-live="polite" hidden></output>
+                </section>
+
+                <section class="tool-card backlog-card admin-only" hidden>
+                  <div class="card-heading">
+                    <div><h2>Recent activity</h2><p>Review recent messages and currently banned accounts.</p></div>
+                    <button class="secondary-button" id="load-backlog-button" type="button">Refresh activity</button>
+                  </div>
+                  <div class="backlog-columns">
+                    <section><h3>Past chats</h3><div id="backlog-messages" class="backlog-list"></div></section>
+                    <section><h3>Banned users</h3><div id="backlog-bans" class="backlog-list"></div></section>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </section>
+
+          <section class="workspace-view page-view admin-only" id="audit-view" aria-labelledby="audit-title" hidden>
+            <div class="page-container">
+              <div class="page-heading audit-page-heading">
+                <div>
+                  <p class="eyebrow">Staff workspace</p>
+                  <h1 id="audit-title">Server moderation logs</h1>
+                  <p>Review recent staff actions and their details.</p>
+                </div>
+                <div class="audit-heading-actions">
+                  <button class="secondary-button" id="refresh-audit-button" type="button">Refresh logs</button>
+                  <button class="secondary-button" id="close-audit-button" type="button">Close logs</button>
+                </div>
+              </div>
+              <section class="audit-card">
+                <div class="audit-toolbar">
+                  <div class="audit-filters" id="audit-filters" role="group" aria-label="Filter moderation actions">
+                    <button class="audit-filter is-active" type="button" data-audit-filter="all" aria-pressed="true">All actions</button>
+                    <button class="audit-filter" type="button" data-audit-filter="access" aria-pressed="false">Member access</button>
+                    <button class="audit-filter" type="button" data-audit-filter="voice" aria-pressed="false">Voice</button>
+                    <button class="audit-filter" type="button" data-audit-filter="workspace" aria-pressed="false">Workspace</button>
+                  </div>
+                  <label class="audit-search">
+                    <span>Search logs</span>
+                    <input id="audit-search" type="search" placeholder="Member, moderator, action, or reason">
+                  </label>
+                </div>
+                <div class="audit-table-heading">
+                  <p id="audit-summary" role="status" aria-live="polite">Loading recent actions…</p>
+                  <label class="audit-mine-filter"><input id="audit-mine-only" type="checkbox"> My actions</label>
+                </div>
+                <div class="audit-table-wrap">
+                  <table class="audit-table">
+                    <thead>
+                      <tr><th scope="col">Details</th><th scope="col">Action</th><th scope="col">Member</th><th scope="col">Moderator</th><th scope="col">Reason</th><th scope="col">Date</th></tr>
+                    </thead>
+                    <tbody id="audit-rows"></tbody>
+                  </table>
+                  <p class="audit-empty" id="audit-empty" hidden>No moderation actions match these filters.</p>
+                </div>
+                <div class="audit-pagination">
+                  <span id="audit-page-label">Page 1 of 1</span>
+                  <div>
+                    <button class="secondary-button" id="audit-previous" type="button" disabled>Previous</button>
+                    <button class="secondary-button" id="audit-next" type="button" disabled>Next</button>
+                  </div>
+                </div>
+                <p class="audit-footnote">Showing up to the latest 100 recorded actions.</p>
+              </section>
+            </div>
+          </section>
+        </section>
+      </div>
+    </main>
+
+    <div class="auth-overlay" id="auth-overlay" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+      <section class="auth-card">
+        <h2 id="auth-title">Welcome back</h2>
+        <p class="auth-description">Sign in to join the conversation.</p>
+
+        <div class="auth-tabs" role="tablist" aria-label="Account">
+          <button class="auth-tab is-active" id="login-tab" type="button" role="tab" aria-selected="true">Log in</button>
+          <button class="auth-tab" id="register-tab" type="button" role="tab" aria-selected="false">Create account</button>
+        </div>
+
+        <form id="auth-form" class="auth-form">
+          <label id="name-field" class="form-field" hidden>
+            <span>Your name</span>
+            <input id="name-input" type="text" autocomplete="name" maxlength="40" placeholder="How should we call you?">
+          </label>
+          <label class="form-field">
+            <span>Email address</span>
+            <input id="email-input" type="email" autocomplete="email" placeholder="you@example.com" required>
+          </label>
+          <div class="form-field">
+            <label for="password-input">Password</label>
+            <span class="password-input-wrap">
+              <input id="password-input" type="password" autocomplete="current-password" minlength="6" placeholder="At least 6 characters" required>
+              <button class="password-visibility-toggle" type="button" data-password-target="password-input" aria-label="Show password" title="Show password" aria-pressed="false">
+                <svg class="password-eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2.5 12s3.5-7 9.5-7 9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="password-eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 3l18 18M10.6 5.2A10.8 10.8 0 0 1 12 5c6 0 9.5 7 9.5 7a15.7 15.7 0 0 1-3.1 3.8M6.2 6.2C3.8 7.8 2.5 12 2.5 12s3.5 7 9.5 7c1.2 0 2.3-.3 3.3-.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+              </button>
+            </span>
+          </div>
+          <p class="auth-feedback" id="auth-feedback" role="status" aria-live="polite"></p>
+          <button class="auth-submit" id="auth-submit" type="submit">Log in <span aria-hidden="true">→</span></button>
+        </form>
+      </section>
+    </div>
+    <div class="auth-overlay" id="password-setup-overlay" role="dialog" aria-modal="true" aria-labelledby="password-setup-title" hidden>
+      <section class="auth-card password-card">
+        <div class="password-card-heading">
+          <span class="eyebrow">Account security</span>
+          <h2 id="password-setup-title">Choose a new password</h2>
+          <p class="auth-description">Set a private password before joining the chat.</p>
+        </div>
+        <form class="auth-form password-setup-form" id="password-setup-form">
+          <div class="form-field">
+            <label for="password-setup-password">New password</label>
+            <span class="password-input-wrap">
+              <input id="password-setup-password" type="password" autocomplete="new-password" minlength="12" required>
+              <button class="password-visibility-toggle" type="button" data-password-target="password-setup-password" aria-label="Show password" title="Show password" aria-pressed="false">
+                <svg class="password-eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2.5 12s3.5-7 9.5-7 9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="password-eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 3l18 18M10.6 5.2A10.8 10.8 0 0 1 12 5c6 0 9.5 7 9.5 7a15.7 15.7 0 0 1-3.1 3.8M6.2 6.2C3.8 7.8 2.5 12 2.5 12s3.5 7 9.5 7c1.2 0 2.3-.3 3.3-.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+              </button>
+            </span>
+          </div>
+          <div class="form-field">
+            <label for="password-setup-confirm">Confirm new password</label>
+            <span class="password-input-wrap">
+              <input id="password-setup-confirm" type="password" autocomplete="new-password" minlength="12" required>
+              <button class="password-visibility-toggle" type="button" data-password-target="password-setup-confirm" aria-label="Show password" title="Show password" aria-pressed="false">
+                <svg class="password-eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2.5 12s3.5-7 9.5-7 9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="password-eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 3l18 18M10.6 5.2A10.8 10.8 0 0 1 12 5c6 0 9.5 7 9.5 7a15.7 15.7 0 0 1-3.1 3.8M6.2 6.2C3.8 7.8 2.5 12 2.5 12s3.5 7 9.5 7c1.2 0 2.3-.3 3.3-.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+              </button>
+            </span>
+          </div>
+          <p class="auth-feedback" id="password-setup-feedback" role="status" aria-live="polite"></p>
+          <button class="auth-submit" id="password-setup-submit" type="submit">Update password</button>
+        </form>
+        <button class="sign-out-setup" id="password-setup-sign-out" type="button">Sign out</button>
+      </section>
+    </div>
+    <div class="auth-overlay" id="password-change-overlay" role="dialog" aria-modal="true" aria-labelledby="password-change-title" hidden>
+      <section class="auth-card password-card">
+        <div class="password-card-heading">
+          <span class="eyebrow">Account security</span>
+          <h2 id="password-change-title">Change your password</h2>
+          <p class="auth-description">Choose a new password for your account.</p>
+        </div>
+        <form class="auth-form" id="password-change-form">
+          <div class="form-field">
+            <label for="password-change-password">New password</label>
+            <span class="password-input-wrap">
+              <input id="password-change-password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+              <button class="password-visibility-toggle" type="button" data-password-target="password-change-password" aria-label="Show password" title="Show password" aria-pressed="false">
+                <svg class="password-eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2.5 12s3.5-7 9.5-7 9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="password-eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 3l18 18M10.6 5.2A10.8 10.8 0 0 1 12 5c6 0 9.5 7 9.5 7a15.7 15.7 0 0 1-3.1 3.8M6.2 6.2C3.8 7.8 2.5 12 2.5 12s3.5 7 9.5 7c1.2 0 2.3-.3 3.3-.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+              </button>
+            </span>
+          </div>
+          <div class="form-field">
+            <label for="password-change-confirm">Confirm new password</label>
+            <span class="password-input-wrap">
+              <input id="password-change-confirm" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+              <button class="password-visibility-toggle" type="button" data-password-target="password-change-confirm" aria-label="Show password" title="Show password" aria-pressed="false">
+                <svg class="password-eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2.5 12s3.5-7 9.5-7 9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg class="password-eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 3l18 18M10.6 5.2A10.8 10.8 0 0 1 12 5c6 0 9.5 7 9.5 7a15.7 15.7 0 0 1-3.1 3.8M6.2 6.2C3.8 7.8 2.5 12 2.5 12s3.5 7 9.5 7c1.2 0 2.3-.3 3.3-.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+              </button>
+            </span>
+          </div>
+          <p class="password-guidance">Use a unique password with at least 12 characters.</p>
+          <p class="auth-feedback" id="password-change-feedback" role="status" aria-live="polite"></p>
+          <div class="password-actions">
+            <button class="auth-submit" id="password-change-submit" type="submit">Update password</button>
+            <button class="secondary-button" id="password-change-cancel" type="button">Cancel</button>
+          </div>
+        </form>
+      </section>
+    </div>
+    <div class="auth-overlay" id="thread-overlay" role="dialog" aria-modal="true" aria-labelledby="thread-title" hidden>
+      <section class="auth-card thread-card">
+        <div class="card-heading thread-heading">
+          <div><p class="eyebrow">Discussion</p><h2 id="thread-title">Replies</h2><div id="thread-parent-preview"></div></div>
+          <button class="icon-button" id="thread-close" type="button" aria-label="Close replies">×</button>
+        </div>
+        <div class="thread-messages" id="thread-messages" aria-live="polite"></div>
+        <form class="thread-form" id="thread-form">
+          <label class="visually-hidden" for="thread-input">Reply to this message</label>
+          <textarea id="thread-input" maxlength="2000" rows="2" placeholder="Reply in this thread…" required></textarea>
+          <button class="primary-button" type="submit">Reply</button>
+        </form>
+      </section>
+    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

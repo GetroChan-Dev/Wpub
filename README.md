@@ -1,0 +1,70 @@
+# Gather group chat
+
+A small, responsive group chat built with browser JavaScript classes and Supabase Auth, Postgres, and Realtime.
+
+## Set up Supabase
+
+1. Create a Supabase project.
+2. In the project SQL Editor, run `supabase.sql`. It creates the profile, channel, message, moderation, social, notification, and audit tables; configures row-level security and Storage buckets; and migrates existing messages into `the-commons`.
+3. In **Project Settings → API**, copy the Project URL and the `anon` / publishable key. Put them in `supabase-config.js`:
+
+   ```js
+   export const SUPABASE_URL = "https://YOUR_PROJECT.supabase.co";
+   export const SUPABASE_ANON_KEY = "YOUR_PUBLIC_ANON_KEY";
+   ```
+
+   The browser anon key is expected to be public; row-level security protects the data. Never put a service-role key in this file.
+4. To prevent self-registration confirmation emails, disable **Authentication → Providers → Email → Confirm email**. This does not disable password-reset emails. Keep Supabase Auth for passwords; do not add passwords to app tables.
+5. Add the local app URL (for example, `http://localhost:8000`) under **Authentication → URL Configuration → Redirect URLs**. Serve this folder over HTTP using `python -m http.server 8000`, open `http://localhost:8000`, and register your own account.
+6. Promote your account to the first admin in the SQL Editor. Replace the email and verify that exactly your profile is returned:
+
+   ```sql
+   update public.profiles
+   set role = 'admin'
+   where user_id = (select id from auth.users where email = 'your-admin@example.com')
+   returning user_id, username, role;
+   ```
+
+   Only a trusted project owner should run this bootstrap query. The last admin cannot be demoted.
+7. Install and authenticate the Supabase CLI, link this project, then deploy both account functions:
+
+   ```text
+   supabase login
+   supabase link --project-ref YOUR_PROJECT_REF
+   supabase functions deploy admin-create-user
+   supabase functions deploy complete-account-setup
+   ```
+
+   These functions use Supabase's server-side service-role secret; it must never be placed in `supabase-config.js`. Admin-created accounts are confirmed without sending email. The generated password is returned once to the admin, and the user must set a new password before the app allows them to read or send chat messages.
+8. Create a LiveKit Cloud project or configure a compatible self-hosted LiveKit server. In **Supabase Dashboard → Edge Functions → Secrets**, set `LIVEKIT_URL` to its secure `wss://` address and add `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`. Keep these credentials server-side and never commit them.
+9. Deploy the voice functions:
+
+   ```text
+   supabase functions deploy voice-token
+   supabase functions deploy voice-moderate
+   ```
+
+Each text channel has three independent group voice rooms: General Voice, Gaming, and Music Lounge. Capacity is unlimited. Users join muted by default and can mute their microphone or deafen incoming audio. Admins and moderators can mute or disconnect eligible participants; room mutes persist until staff unmute them and prevent microphone publishing, including after rejoining. A ban event disconnects the affected app session. Voice requires a secure page (`https://` or localhost) and microphone permission. LiveKit carries the audio; Supabase authenticates access and issues short-lived room tokens. If joining reports that the voice-token function was not found, deploy it to the same project configured in `supabase-config.js` with `supabase functions deploy voice-token`. If the browser cannot reach the function, verify the Supabase URL and network access; if the function reports that voice is not configured, set the LiveKit Edge Function secrets and deploy `voice-moderate` as well.
+
+The SQL adds `profiles`, `messages`, `channels`, `user_bans`, `user_mutes`, `voice_room_mutes`, `message_reactions`, `direct_messages`, `notifications`, `friendships`, and `user_blocks` to `supabase_realtime`. If the publication is unavailable, enable those tables under **Database → Publications**. Presence and typing continue to use Realtime Presence and Broadcast.
+
+## Object-oriented structure
+
+- `AuthService` owns Supabase sign-in, registration, session, and sign-out operations.
+- `ChatService` owns message, profile, channel, moderation, social, direct-message, notification, search, and upload operations, plus Realtime Presence and typing broadcasts.
+- `VoiceService` owns LiveKit group-call connections, room-specific microphone permissions, microphone/deafen state, participant updates, and remote audio cleanup.
+- `ChatApp` coordinates UI state, events, and rendering.
+- `supabase/functions/admin-create-user` creates accounts after verifying the caller's admin role.
+- `supabase/functions/complete-account-setup` verifies the signed-in user and replaces their initial password. The service-role key is used only in these server-side functions.
+- `supabase/functions/voice-token` verifies Supabase access and issues microphone-only LiveKit tokens.
+- `supabase/functions/voice-moderate` applies admin/moderator mute, unmute, and disconnect actions to LiveKit participants.
+
+Roles are global across channels: `user` can chat, `moderator` can pin messages, edit channel names and descriptions, permanently ban, and temporarily mute users, and `admin` can also create channels/accounts, assign roles, and review recent messages and banned accounts. The admin-only Audit logs page filters and searches the latest 100 recorded moderation events, with pagination and per-event details. Staff cannot act on admins; moderators also cannot act on other moderators. The database enforces these rules and the last admin cannot be demoted. Bans are permanent; mutes can last from one minute to seven days. New admin-created accounts start as users and are forced to replace their one-time password before accessing chat. Account and channel creation, plus voice mute and disconnect actions, are included in the moderation history.
+
+The left navigation provides Chat, Voice, Members, Search, Inbox, and Alerts to signed-in users. Admins can open Audit logs as an overlay dropdown on desktop or as a full page on mobile. Standard users only see user-role accounts in the member list; moderators and admins see all members. Members can edit their own display name, avatar, bio, and custom status; presence shows online, idle, or offline and last-active time. Members can add/remove friends, block/unblock members, and start private conversations unless either participant has blocked the other. Blocking does not remove either person's public-channel messages.
+
+Public-channel messages support replies with previews, emoji reactions, pinning by admins/moderators, file attachments, and link preview cards. Search filters public messages by keyword, username, channel, and date. Attachments support images, common documents, and MP4/WebM/MOV video up to 25 MB. Desktop notifications are optional and require browser permission; in-app alerts cover mentions and replies.
+
+Users can change their own password from the account controls. Moderation appears for moderators and admins; Admin settings appears only for admins. Role capabilities are fixed by the database rather than editable in the UI.
+
+The room starts with `the-commons`; admins can create more public channels. Members are listed with green active and red offline indicators. Typing status is temporary and broadcast live to other members. Messages are limited to 2,000 characters, and each channel initially loads the latest 100 messages.

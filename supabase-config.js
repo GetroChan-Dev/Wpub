@@ -1,0 +1,2 @@
+export const SUPABASE_URL = "https://uupvtushnsklhymrxfcy.supabase.co";
+export const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InV1cHZ0dXNobnNrbGh5bXJ4ZmN5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgyMDcyNzAsImV4cCI6MjExMzc4MzI3MH0.lghA6mK0uJ2ra_bhKlvL_Y2Hy3Ed0vjVpvrE6_k7Ekw";
