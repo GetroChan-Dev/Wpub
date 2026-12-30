@@ -133,19 +133,22 @@ Deno.serve(async (request) => {
       }
       accountMuted = Boolean(accountMute);
     }
-    const canPublish = !muted && !accountMuted;
+    const canPublishAudio = !muted && !accountMuted;
     try {
       await roomService.updateParticipant(roomName, targetUserId, {
         permission: {
-          canPublish,
-          canPublishSources: canPublish ? [TrackSource.MICROPHONE] : [],
+          canPublish: true,
+          canPublishSources: [
+            ...(canPublishAudio ? [TrackSource.MICROPHONE] : []),
+            TrackSource.CAMERA,
+          ],
           canSubscribe: true,
           canPublishData: false,
         },
       });
       for (const track of participant.tracks || []) {
         if (track.source === TrackSource.MICROPHONE && track.sid) {
-          await roomService.mutePublishedTrack(roomName, targetUserId, track.sid, !canPublish);
+          await roomService.mutePublishedTrack(roomName, targetUserId, track.sid, !canPublishAudio);
         }
       }
     } catch (error) {

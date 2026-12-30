@@ -112,9 +112,9 @@
           <section class="workspace-view page-view" id="voice-view" aria-labelledby="voice-title" hidden>
             <div class="page-container voice-page">
               <div class="page-heading">
-                <p class="eyebrow">Live audio</p>
+                <p class="eyebrow">Live voice &amp; video</p>
                 <h1 id="voice-title">Voice channel</h1>
-                <p>Join a room in the selected chat channel. Everyone in the room can talk together; you’ll join muted and can turn on your microphone when ready.</p>
+                <p>Join a room in the selected chat channel. Your microphone and camera stay off until you turn them on.</p>
               </div>
               <section class="voice-card" aria-label="Voice room controls">
                 <div class="voice-room-heading">
@@ -137,6 +137,7 @@
                   </label>
                   <span class="voice-capacity" id="voice-capacity">Unlimited capacity</span>
                 </div>
+                <div class="voice-video-grid" id="voice-video-grid" aria-label="Participants sharing video" hidden></div>
                 <div class="voice-participants-heading">
                   <h3>People in voice</h3>
                   <span id="voice-participant-count">No one connected</span>
@@ -147,11 +148,12 @@
                 <div class="voice-controls">
                   <button class="primary-button" id="voice-join-button" type="button">Join voice</button>
                   <button class="secondary-button" id="voice-mute-button" type="button" aria-pressed="false" hidden disabled>Turn mic on</button>
+                  <button class="secondary-button" id="voice-camera-button" type="button" aria-pressed="false" hidden disabled>Turn camera on</button>
                   <button class="secondary-button" id="voice-deafen-button" type="button" aria-pressed="false" hidden>Deafen</button>
                   <button class="danger-button" id="voice-leave-button" type="button" hidden>Leave voice</button>
                   <button class="secondary-button" id="voice-enable-audio" type="button" hidden>Enable audio</button>
                 </div>
-                <p class="voice-hint" id="voice-hint">Voice is audio-only. Your microphone starts muted; browser permission is requested when you turn it on.</p>
+                <p class="voice-hint" id="voice-hint">Your microphone starts muted and your camera stays off. Browser permission is requested when you enable either one.</p>
               </section>
             </div>
           </section>

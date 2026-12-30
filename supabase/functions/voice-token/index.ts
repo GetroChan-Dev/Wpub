@@ -100,6 +100,7 @@ Deno.serve(async (request) => {
     if (roomMuteError) return jsonResponse({ error: "Could not verify your voice room permissions." }, 403);
 
     const canPublishAudio = !mute && !roomMute;
+    const canPublishVideo = true;
     const token = new AccessToken(livekitApiKey, livekitApiSecret, {
       identity: userData.user.id,
       ttl: "1h",
@@ -107,8 +108,11 @@ Deno.serve(async (request) => {
     token.addGrant({
       roomJoin: true,
       room: roomName,
-      canPublish: canPublishAudio,
-      canPublishSources: canPublishAudio ? [TrackSource.MICROPHONE] : [],
+      canPublish: true,
+      canPublishSources: [
+        ...(canPublishAudio ? [TrackSource.MICROPHONE] : []),
+        TrackSource.CAMERA,
+      ],
       canPublishData: false,
       canSubscribe: true,
     });
@@ -117,6 +121,7 @@ Deno.serve(async (request) => {
       serverUrl: livekitUrl,
       token: await token.toJwt(),
       canPublishAudio,
+      canPublishVideo,
       micMutedUntil: mute?.muted_until || null,
       micMutedReason: roomMute
         ? "A moderator muted you in this voice room."

@@ -188,6 +188,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .voice-status.is-connecting, .voice-status.is-reconnecting { border-color: #695b3d; color: #e4cb91; }
 .voice-status.is-connected { border-color: #3d6046; background: #1b2a20; color: #b8e2c1; }
 .voice-participants { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 9px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); }
+.voice-video-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; margin-top: 20px; }
+.voice-video-grid[hidden] { display: none; }
+.voice-video-tile { position: relative; min-width: 0; overflow: hidden; aspect-ratio: 16 / 9; border: 1px solid var(--border); border-radius: 8px; background: #080909; }
+.voice-video-tile video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.voice-video-tile.is-local video { transform: scaleX(-1); }
+.voice-video-label { position: absolute; right: 8px; bottom: 8px; left: 8px; overflow: hidden; padding: 5px 8px; border-radius: 5px; background: #0009; color: #fff; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .voice-room-options { display: flex; align-items: end; gap: 14px; margin-top: 18px; }
 .voice-room-options .form-field { width: min(100%, 260px); }
 .voice-room-options .form-field select { min-height: 38px; }

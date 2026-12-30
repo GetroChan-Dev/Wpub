@@ -644,7 +644,7 @@ class ChatService {
         if (typeof result?.message === "string") throw new Error(result.message);
       }
       if (error.name === "FunctionsFetchError") {
-        throw new Error(`Could not reach the voice-token Edge Function. Check that SUPABASE_URL points to the right project, that the function is deployed, and that this browser can reach Supabase. ${error.message}`);
+        throw new Error(`Could not reach the voice-token Edge Function. SQL changes do not deploy Edge Functions. Deploy it to the project in supabase-config.js with \`supabase functions deploy voice-token\`. If it is already deployed, check the project URL and browser network access. ${error.message}`);
       }
       throw error;
     }
@@ -654,6 +654,7 @@ class ChatService {
       || typeof data.serverUrl !== "string"
       || typeof data.token !== "string"
       || typeof data.canPublishAudio !== "boolean"
+      || typeof data.canPublishVideo !== "boolean"
     ) {
       throw new Error("The voice-token function returned an invalid response.");
     }
@@ -705,6 +706,9 @@ class VoiceService {
     this.generation = 0;
     this.isReady = false;
     this.canPublishAudio = false;
+    this.canPublishVideo = false;
+    this.cameraTrackSource = null;
+    this.videoAttachments = new Map();
     this.micMutedUntil = null;
     this.micMutedReason = null;
     this.isDeafened = false;
@@ -718,6 +722,10 @@ class VoiceService {
     return this.room?.localParticipant.isMicrophoneEnabled === true;
   }
 
+  get isCameraEnabled() {
+    return this.room?.localParticipant.isCameraEnabled === true;
+  }
+
   async join(channelId, voiceRoomId, canContinue) {
     if (this.room || this.isJoining || this.isLeaving) throw new Error("Wait for the current voice connection to finish.");
     const generation = ++this.generation;
@@ -728,14 +736,16 @@ class VoiceService {
     try {
       const credentials = await this.chatService.getVoiceToken(channelId, voiceRoomId);
       if (!isCurrentRequest() || !canContinue()) throw new Error("Voice join cancelled because your channel or session changed.");
-      const { Room, RoomEvent } = await import("https://esm.sh/livekit-client@2");
+      const { Room, RoomEvent, Track } = await import("https://esm.sh/livekit-client@2");
       if (!isCurrentRequest() || !canContinue()) throw new Error("Voice join cancelled because your channel or session changed.");
 
       room = new Room();
       this.room = room;
       this.channelId = channelId;
       this.voiceRoomId = voiceRoomId;
+      this.cameraTrackSource = Track.Source.Camera;
       this.canPublishAudio = credentials.canPublishAudio;
+      this.canPublishVideo = credentials.canPublishVideo;
       this.micMutedUntil = credentials.micMutedUntil || null;
       this.micMutedReason = credentials.micMutedReason || null;
       room.on(RoomEvent.ParticipantConnected, () => this.publishParticipants());
@@ -745,15 +755,16 @@ class VoiceService {
       room.on(RoomEvent.TrackUnmuted, () => this.publishParticipants());
       room.on(RoomEvent.ActiveSpeakersChanged, () => this.publishParticipants());
       room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
-        if (track.kind !== "audio") return;
-        const audioElement = track.attach();
-        audioElement.className = "voice-audio-track";
-        audioElement.autoplay = true;
-        audioElement.setAttribute("playsinline", "");
-        audioElement.dataset.participantId = participant.identity;
-        audioElement.muted = this.isDeafened;
-        this.audioOutput.append(audioElement);
-        audioElement.play().catch(() => this.callbacks.onPlaybackBlocked(true));
+        if (track.kind === "audio") {
+          const audioElement = track.attach();
+          audioElement.className = "voice-audio-track";
+          audioElement.autoplay = true;
+          audioElement.setAttribute("playsinline", "");
+          audioElement.dataset.participantId = participant.identity;
+          audioElement.muted = this.isDeafened;
+          this.audioOutput.append(audioElement);
+          audioElement.play().catch(() => this.callbacks.onPlaybackBlocked(true));
+        }
         this.publishParticipants();
       });
       room.on(RoomEvent.TrackUnsubscribed, (track) => {
@@ -794,10 +805,13 @@ class VoiceService {
       if (isCurrentRequest()) {
         this.isReady = false;
         this.canPublishAudio = false;
+        this.canPublishVideo = false;
+        this.cameraTrackSource = null;
         this.micMutedUntil = null;
         this.micMutedReason = null;
         this.isDeafened = false;
         this.clearAudio();
+        this.clearVideo();
         this.callbacks.onParticipants([]);
         this.callbacks.onPlaybackBlocked(false);
         this.callbacks.onState("disconnected");
@@ -817,6 +831,16 @@ class VoiceService {
     await this.room.localParticipant.setMicrophoneEnabled(enabled);
     this.publishParticipants();
     return this.isMicrophoneEnabled;
+  }
+
+  async setCameraEnabled(enabled) {
+    if (!this.room || !this.isReady) throw new Error("Join a voice room first.");
+    if (enabled && !this.canPublishVideo) {
+      throw new Error("Your camera is disabled by a moderator.");
+    }
+    await this.room.localParticipant.setCameraEnabled(enabled);
+    this.publishParticipants();
+    return this.isCameraEnabled;
   }
 
   async applyRoomMute(muted) {
@@ -858,6 +882,8 @@ class VoiceService {
     this.channelId = null;
     this.isReady = false;
     this.canPublishAudio = false;
+    this.canPublishVideo = false;
+    this.cameraTrackSource = null;
     this.micMutedUntil = null;
     this.micMutedReason = null;
     this.voiceRoomId = null;
@@ -867,6 +893,7 @@ class VoiceService {
         if (room) await room.disconnect();
       } finally {
         this.clearAudio();
+        this.clearVideo();
         this.callbacks.onParticipants([]);
         this.callbacks.onPlaybackBlocked(false);
         this.callbacks.onState("disconnected");
@@ -880,12 +907,18 @@ class VoiceService {
   publishParticipants() {
     if (!this.room) return this.callbacks.onParticipants([]);
     const local = this.room.localParticipant;
+    const cameraTrackFor = (participant) => (
+      this.cameraTrackSource
+        ? participant.getTrackPublication(this.cameraTrackSource)?.track || null
+        : null
+    );
     const participants = [{
       identity: local.identity,
       name: local.name || "You",
       isLocal: true,
       isSpeaking: local.isSpeaking,
       microphoneEnabled: local.isMicrophoneEnabled,
+      cameraTrack: cameraTrackFor(local),
     }];
     for (const participant of this.room.remoteParticipants.values()) {
       participants.push({
@@ -894,6 +927,7 @@ class VoiceService {
         isLocal: false,
         isSpeaking: participant.isSpeaking,
         microphoneEnabled: participant.isMicrophoneEnabled,
+        cameraTrack: cameraTrackFor(participant),
       });
     }
     this.callbacks.onParticipants(participants);
@@ -907,11 +941,14 @@ class VoiceService {
     this.channelId = null;
     this.isReady = false;
     this.canPublishAudio = false;
+    this.canPublishVideo = false;
+    this.cameraTrackSource = null;
     this.micMutedUntil = null;
     this.micMutedReason = null;
     this.voiceRoomId = null;
     this.isDeafened = false;
     this.clearAudio();
+    this.clearVideo();
     this.callbacks.onParticipants([]);
     this.callbacks.onPlaybackBlocked(false);
     this.callbacks.onState("disconnected");
@@ -919,6 +956,31 @@ class VoiceService {
 
   clearAudio() {
     this.audioOutput.replaceChildren();
+  }
+
+  attachVideo(track, isLocal) {
+    const video = track.attach();
+    video.className = "voice-video";
+    video.autoplay = true;
+    video.setAttribute("playsinline", "");
+    video.muted = isLocal;
+    this.videoAttachments.set(video, track);
+    return video;
+  }
+
+  detachVideo(video) {
+    const track = this.videoAttachments.get(video);
+    if (!track) return;
+    track.detach(video);
+    this.videoAttachments.delete(video);
+  }
+
+  clearVideo() {
+    for (const [video, track] of this.videoAttachments) {
+      track.detach(video);
+      video.remove();
+    }
+    this.videoAttachments.clear();
   }
 }
 
@@ -936,6 +998,7 @@ class ChatApp {
     this.voicePlaybackBlocked = false;
     this.currentVoiceRoomId = "general";
     this.voiceMutedUserIds = new Set();
+    this.voiceVideoTiles = new Map();
     this.messageLoadId = 0;
     this.authMode = "login";
     this.messageIds = new Set();
@@ -1001,9 +1064,11 @@ class ChatApp {
       voiceParticipantCount: document.querySelector("#voice-participant-count"),
       voiceStatus: document.querySelector("#voice-status"),
       voiceParticipants: document.querySelector("#voice-participants"),
+      voiceVideoGrid: document.querySelector("#voice-video-grid"),
       voiceHint: document.querySelector("#voice-hint"),
       voiceJoinButton: document.querySelector("#voice-join-button"),
       voiceMuteButton: document.querySelector("#voice-mute-button"),
+      voiceCameraButton: document.querySelector("#voice-camera-button"),
       voiceDeafenButton: document.querySelector("#voice-deafen-button"),
       voiceLeaveButton: document.querySelector("#voice-leave-button"),
       voiceEnableAudio: document.querySelector("#voice-enable-audio"),
@@ -1092,7 +1157,10 @@ class ChatApp {
     };
     this.voiceService = new VoiceService(chatService, this.elements.voiceAudioOutput, {
       onState: (state) => this.updateVoiceControls(state),
-      onParticipants: (participants) => this.renderVoiceParticipants(participants),
+      onParticipants: (participants) => {
+        this.renderVoiceParticipants(participants);
+        this.renderVoiceVideoTiles(participants);
+      },
       onPlaybackBlocked: (blocked) => {
         this.voicePlaybackBlocked = blocked;
         this.elements.voiceEnableAudio.hidden = !blocked || this.voiceState !== "connected";
@@ -1154,6 +1222,7 @@ class ChatApp {
     this.elements.voiceRoomSelect.addEventListener("change", () => this.changeVoiceRoom());
     this.elements.voiceParticipants.addEventListener("click", (event) => this.handleVoiceParticipantAction(event));
     this.elements.voiceMuteButton.addEventListener("click", () => this.toggleVoiceMicrophone());
+    this.elements.voiceCameraButton.addEventListener("click", () => this.toggleVoiceCamera());
     this.elements.voiceDeafenButton.addEventListener("click", () => this.toggleVoiceDeafened());
     this.elements.voiceLeaveButton.addEventListener("click", () => this.leaveVoiceRoom());
     this.elements.voiceEnableAudio.addEventListener("click", () => this.enableVoiceAudio());
@@ -1559,7 +1628,7 @@ class ChatApp {
       const mutedUntil = new Date(status.mute.muted_until);
       this.elements.voiceHint.textContent =
         `Your microphone is muted until ${mutedUntil.toLocaleString()}. You can listen, but cannot speak.`;
-    } else if (!status.mute && this.voiceService.isInRoom && !this.voiceService.canPublishAudio) {
+    } else if (!status.mute && this.voiceService.isInRoom && this.voiceService.micMutedUntil) {
       this.voiceJoinRequestId += 1;
       try {
         await this.leaveVoiceRoom();
@@ -1569,7 +1638,7 @@ class ChatApp {
       this.elements.voiceHint.textContent = "Your mute has ended. Rejoin voice to refresh microphone access.";
     } else if (!status.mute && !this.voiceService.isInRoom && this.voiceState === "disconnected") {
       this.elements.voiceHint.textContent =
-        "Voice is audio-only. Your microphone starts muted; browser permission is requested when you turn it on.";
+        "Your microphone starts muted and your camera stays off. Enable either one when you are ready.";
     }
   }
 
@@ -1648,7 +1717,7 @@ class ChatApp {
     const voiceRoomId = this.currentVoiceRoomId;
     const userId = this.currentUserId;
     const requestId = ++this.voiceJoinRequestId;
-    this.elements.voiceHint.textContent = "Connecting to voice. Your microphone will remain muted.";
+    this.elements.voiceHint.textContent = "Connecting to voice. Your microphone and camera will remain off.";
     this.updateVoiceControls("connecting");
     try {
       await this.voiceService.join(channelId, voiceRoomId, () => (
@@ -1666,9 +1735,9 @@ class ChatApp {
         const until = this.voiceService.micMutedUntil
           ? ` until ${new Date(this.voiceService.micMutedUntil).toLocaleString()}`
           : "";
-        this.elements.voiceHint.textContent = `${this.voiceService.micMutedReason || "A moderator has disabled your microphone"}${until}. You can listen but cannot speak.`;
+        this.elements.voiceHint.textContent = `${this.voiceService.micMutedReason || "A moderator has disabled your microphone"}${until}. You can listen and turn on your camera.`;
       } else {
-        this.elements.voiceHint.textContent = "You joined muted. Turn on your microphone when you are ready to speak.";
+        this.elements.voiceHint.textContent = "You joined with your microphone and camera off. Turn either on when ready.";
       }
     } catch (error) {
       if (requestId !== this.voiceJoinRequestId) return;
@@ -1687,6 +1756,19 @@ class ChatApp {
     } catch (error) {
       this.updateVoiceControls(this.voiceState);
       this.showToast(`Could not change microphone state: ${error.message}`, true);
+    }
+  }
+
+  async toggleVoiceCamera() {
+    try {
+      const enabled = await this.voiceService.setCameraEnabled(!this.voiceService.isCameraEnabled);
+      this.updateVoiceControls(this.voiceState);
+      this.elements.voiceHint.textContent = enabled
+        ? "Your camera is on. Everyone in this voice room can see your video."
+        : "Your camera is off.";
+    } catch (error) {
+      this.updateVoiceControls(this.voiceState);
+      this.showToast(`Could not change camera state: ${error.message}`, true);
     }
   }
 
@@ -1716,7 +1798,7 @@ class ChatApp {
     await this.voiceService.leave();
     this.voiceMutedUserIds.clear();
     this.elements.voiceHint.textContent =
-      "Voice is audio-only. Your microphone starts muted; browser permission is requested when you turn it on.";
+      "Your microphone starts muted and your camera stays off. Enable either one when you are ready.";
     if (notice && wasInRoom) this.showToast(notice);
   }
 
@@ -1741,6 +1823,10 @@ class ChatApp {
     this.elements.voiceMuteButton.disabled = !connected || !this.voiceService.canPublishAudio || this.voiceService.isDeafened;
     this.elements.voiceMuteButton.textContent = this.voiceService.isMicrophoneEnabled ? "Mute mic" : "Turn mic on";
     this.elements.voiceMuteButton.setAttribute("aria-pressed", String(this.voiceService.isMicrophoneEnabled));
+    this.elements.voiceCameraButton.hidden = !active;
+    this.elements.voiceCameraButton.disabled = !connected || !this.voiceService.canPublishVideo;
+    this.elements.voiceCameraButton.textContent = this.voiceService.isCameraEnabled ? "Turn camera off" : "Turn camera on";
+    this.elements.voiceCameraButton.setAttribute("aria-pressed", String(this.voiceService.isCameraEnabled));
     this.elements.voiceDeafenButton.hidden = !active;
     this.elements.voiceDeafenButton.textContent = this.voiceService.isDeafened ? "Undeafen" : "Deafen";
     this.elements.voiceDeafenButton.setAttribute("aria-pressed", String(this.voiceService.isDeafened));
@@ -1808,6 +1894,51 @@ class ChatApp {
       }
       this.elements.voiceParticipants.append(card);
     }
+  }
+
+  renderVoiceVideoTiles(participants) {
+    const activeParticipants = participants.filter(
+      (participant) => participant.cameraTrack && !participant.cameraTrack.isMuted,
+    );
+    const activeById = new Map(activeParticipants.map((participant) => [participant.identity, participant]));
+
+    for (const [identity, tile] of this.voiceVideoTiles) {
+      const participant = activeById.get(identity);
+      if (participant && participant.cameraTrack === tile.track) continue;
+      this.voiceService.detachVideo(tile.video);
+      tile.element.remove();
+      this.voiceVideoTiles.delete(identity);
+    }
+
+    const profileNames = new Map(this.profiles.map((profile) => [profile.user_id, profile.username]));
+    for (const participant of activeParticipants) {
+      const existing = this.voiceVideoTiles.get(participant.identity);
+      const name = participant.isLocal
+        ? "You"
+        : profileNames.get(participant.identity) || participant.name || "Member";
+      if (existing) {
+        existing.label.textContent = name;
+        continue;
+      }
+
+      const tile = document.createElement("div");
+      tile.className = `voice-video-tile${participant.isLocal ? " is-local" : ""}`;
+      tile.dataset.participantId = participant.identity;
+      const video = this.voiceService.attachVideo(participant.cameraTrack, participant.isLocal);
+      video.setAttribute("aria-label", `${name}'s camera video`);
+      const label = document.createElement("span");
+      label.className = "voice-video-label";
+      label.textContent = name;
+      tile.append(video, label);
+      this.elements.voiceVideoGrid.append(tile);
+      this.voiceVideoTiles.set(participant.identity, {
+        track: participant.cameraTrack,
+        element: tile,
+        video,
+        label,
+      });
+    }
+    this.elements.voiceVideoGrid.hidden = this.voiceVideoTiles.size === 0;
   }
 
   async refreshVoiceRoomMutes() {
