@@ -454,6 +454,58 @@ begin
 end;
 $$;
 
+create or replace function public.admin_delete_channel(p_channel_id uuid)
+returns text[]
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  actor_role text := public.current_app_role();
+  deleted_channel_name text;
+  channel_count integer;
+  message_count integer;
+  attachment_paths text[];
+begin
+  if actor_role is null or actor_role not in ('admin', 'moderator') then
+    raise exception 'Only admins and moderators can delete channels.' using errcode = '42501';
+  end if;
+  if not public.is_account_ready() or public.is_user_banned() then
+    raise exception 'This account is not allowed to delete channels.' using errcode = '42501';
+  end if;
+
+  perform pg_advisory_xact_lock(981247, 1);
+  select name into deleted_channel_name
+  from public.channels where id = p_channel_id for update;
+  if deleted_channel_name is null then raise exception 'Channel not found.'; end if;
+
+  select count(*) into channel_count from public.channels;
+  if channel_count <= 1 then
+    raise exception 'The last channel cannot be deleted.';
+  end if;
+
+  select count(*) into message_count
+  from public.messages where channel_id = p_channel_id;
+  select coalesce(array_agg(distinct attachment_path), array[]::text[])
+  into attachment_paths
+  from public.messages
+  where channel_id = p_channel_id and attachment_path is not null;
+
+  delete from public.messages where channel_id = p_channel_id;
+  delete from public.channels where id = p_channel_id;
+
+  insert into public.moderation_logs (actor_id, action, details)
+  values (
+    auth.uid(), 'channel_deleted',
+    jsonb_build_object(
+      'id', p_channel_id, 'name', deleted_channel_name,
+      'message_count', message_count, 'attachment_count', cardinality(attachment_paths)
+    )
+  );
+  return attachment_paths;
+end;
+$$;
+
 create or replace function public.validate_message_parent()
 returns trigger
 language plpgsql
@@ -1069,6 +1121,8 @@ revoke all on function public.log_voice_disconnect(text, uuid) from public, anon
 grant execute on function public.log_voice_disconnect(text, uuid) to authenticated;
 revoke all on function public.admin_update_channel(uuid, text, text) from public, anon;
 grant execute on function public.admin_update_channel(uuid, text, text) to authenticated;
+revoke all on function public.admin_delete_channel(uuid) from public, anon;
+grant execute on function public.admin_delete_channel(uuid) to authenticated;
 revoke all on function public.admin_create_channel(text, text) from public, anon;
 grant execute on function public.admin_create_channel(text, text) to authenticated;
 revoke all on function public.admin_set_user_role(uuid, text) from public, anon;
@@ -1159,7 +1213,22 @@ create policy "Users can upload chat attachments"
   );
 create policy "Users can delete their chat uploads"
   on storage.objects for delete to authenticated
-  using (bucket_id = 'chat-uploads' and (storage.foldername(name))[3] = auth.uid()::text);
+  using (
+    bucket_id = 'chat-uploads'
+    and (
+      (storage.foldername(name))[3] = auth.uid()::text
+      or (
+        (storage.foldername(name))[1] = 'channel'
+        and public.is_account_ready()
+        and not public.is_user_banned()
+        and public.current_app_role() in ('admin', 'moderator')
+        and not exists (
+          select 1 from public.channels c
+          where c.id::text = (storage.foldername(name))[2]
+        )
+      )
+    )
+  );
 create policy "Users can upload their avatar"
   on storage.objects for insert to authenticated
   with check (

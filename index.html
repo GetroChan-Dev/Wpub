@@ -21,31 +21,31 @@
         <span class="sidebar-label">Workspace</span>
         <nav class="sidebar-nav" aria-label="Workspace">
           <button class="nav-item is-active" type="button" data-view-target="chat" aria-label="Chat" aria-current="page">
-            <span class="nav-icon" aria-hidden="true">#</span><span>Chat</span>
+            <span class="nav-icon" aria-hidden="true">#</span><span class="nav-label">Chat</span>
           </button>
           <button class="nav-item" type="button" data-view-target="voice" aria-label="Voice">
-            <span class="nav-icon" aria-hidden="true">♫</span><span>Voice</span>
+            <span class="nav-icon" aria-hidden="true">♫</span><span class="nav-label">Voice</span>
           </button>
           <button class="nav-item" type="button" data-view-target="members" aria-label="Members">
-            <span class="nav-icon" aria-hidden="true">◎</span><span>Members</span>
+            <span class="nav-icon" aria-hidden="true">◎</span><span class="nav-label">Members</span>
           </button>
           <button class="nav-item" type="button" data-view-target="search" aria-label="Search messages">
-            <span class="nav-icon" aria-hidden="true">⌕</span><span>Search</span>
+            <span class="nav-icon" aria-hidden="true">⌕</span><span class="nav-label">Search</span>
           </button>
           <button class="nav-item" type="button" data-view-target="inbox" aria-label="Direct messages">
-            <span class="nav-icon" aria-hidden="true">✉</span><span>Inbox</span>
+            <span class="nav-icon" aria-hidden="true">✉</span><span class="nav-label">Inbox</span>
           </button>
           <button class="nav-item" type="button" data-view-target="notifications" aria-label="Notifications">
-            <span class="nav-icon" aria-hidden="true">♢</span><span>Alerts</span><span class="nav-count" id="notification-count" hidden></span>
+            <span class="nav-icon" aria-hidden="true">♢</span><span class="nav-label">Alerts</span><span class="nav-count" id="notification-count" hidden></span>
           </button>
           <button class="nav-item" type="button" data-view-target="moderation" data-min-role="moderator" aria-label="Moderation" hidden>
-            <span class="nav-icon" aria-hidden="true">⚑</span><span>Moderation</span>
+            <span class="nav-icon" aria-hidden="true">⚑</span><span class="nav-label">Moderation</span>
           </button>
           <button class="nav-item" type="button" data-view-target="admin" data-min-role="admin" aria-label="Admin settings" hidden>
-            <span class="nav-icon" aria-hidden="true">⚙</span><span>Admin settings</span>
+            <span class="nav-icon" aria-hidden="true">⚙</span><span class="nav-label">Admin settings</span>
           </button>
           <button class="nav-item" type="button" data-view-target="audit" data-min-role="admin" aria-label="Audit logs" aria-controls="audit-view" aria-expanded="false" hidden>
-            <span class="nav-icon" aria-hidden="true">≡</span><span>Audit logs</span>
+            <span class="nav-icon" aria-hidden="true">≡</span><span class="nav-label">Audit logs</span>
           </button>
         </nav>
         <div class="sidebar-footer">
@@ -65,7 +65,7 @@
                 <select class="channel-select" id="channel-select" aria-label="Chat channel">
                   <option value="00000000-0000-4000-8000-000000000001">the-commons</option>
                 </select>
-                <p>Group chat</p>
+                <p id="channel-description">Public channel</p>
               </div>
             </div>
             <div class="user-card">
@@ -329,7 +329,7 @@
               </section>
               <section class="tool-card channel-edit-card">
                 <div class="card-heading">
-                  <div><h2>Edit channel details</h2><p>Admins and moderators can update any channel’s name and description.</p></div>
+                  <div><h2>Manage channels</h2><p>Admins and moderators can rename, update, or remove any channel.</p></div>
                 </div>
                 <form class="form-grid" id="edit-channel-form">
                   <label class="form-field">
@@ -338,7 +338,7 @@
                   </label>
                   <label class="form-field">
                     <span>Channel name</span>
-                    <input id="edit-channel-name" type="text" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9-]*" required>
+                    <input id="edit-channel-name" type="text" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9\-]*" required>
                   </label>
                   <label class="form-field">
                     <span>Description</span>
@@ -346,6 +346,13 @@
                   </label>
                   <button class="primary-button" type="submit">Save channel</button>
                 </form>
+                <div class="channel-delete-row">
+                  <div>
+                    <strong>Delete channel</strong>
+                    <p id="channel-delete-help">Permanently removes this channel, its messages, and their attachments.</p>
+                  </div>
+                  <button class="danger-button" id="delete-channel-button" type="button" aria-describedby="channel-delete-help">Delete channel</button>
+                </div>
               </section>
             </div>
           </section>
@@ -382,7 +389,7 @@
                   <form class="form-grid" id="create-channel-form">
                     <label class="form-field">
                       <span>Channel name</span>
-                      <input id="new-channel-name" type="text" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9-]*" placeholder="announcements" required>
+                      <input id="new-channel-name" type="text" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9\-]*" placeholder="announcements" required>
                     </label>
                     <label class="form-field">
                       <span>Description</span>

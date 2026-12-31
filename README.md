@@ -2,10 +2,18 @@
 
 A small, responsive group chat built with browser JavaScript classes and Supabase Auth, Postgres, and Realtime.
 
+## Deploy to InfinityFree
+
+The GitHub Actions workflow in `.github/workflows/deploy-infinityfree.yml` uploads the static website to `/htdocs/` whenever you push to `main` or `master`. It also supports manual runs from the repository’s **Actions** tab.
+
+In **Settings → Secrets and variables → Actions**, add repository secrets named `FTP_USERNAME` and `FTP_PASSWORD` using the FTP credentials shown in your InfinityFree account. The workflow connects to `ftpupload.net` on port `21`; change the workflow’s server or remote directory if your hosting account shows different FTP settings. Keep the repository private if you do not want the public Supabase URL and anon key in `supabase-config.js` visible in the repository; never put a Supabase service-role key in the website or GitHub repository.
+
+After uploading the project to GitHub, check the workflow run under **Actions**. A successful run means files were uploaded; it does not apply `supabase.sql` or deploy Supabase Edge Functions. Those still need to be set up in Supabase separately.
+
 ## Set up Supabase
 
 1. Create a Supabase project.
-2. In the project SQL Editor, run `supabase.sql`. It creates the profile, channel, message, moderation, social, notification, and audit tables; configures row-level security and Storage buckets; and migrates existing messages into `the-commons`.
+2. In the project SQL Editor, run `supabase.sql`. It creates the profile, channel, message, moderation, social, notification, and audit tables; configures row-level security and Storage buckets; and migrates existing messages into `the-commons`. Rerun this script after pulling database changes so updated policies and functions are applied.
 3. In **Project Settings → API**, copy the Project URL and the `anon` / publishable key. Put them in `supabase-config.js`:
 
    ```js
@@ -59,7 +67,7 @@ The SQL adds `profiles`, `messages`, `channels`, `user_bans`, `user_mutes`, `voi
 - `supabase/functions/voice-token` verifies Supabase access and issues LiveKit tokens for microphone and camera publishing.
 - `supabase/functions/voice-moderate` applies admin/moderator mute, unmute, and disconnect actions to LiveKit participants.
 
-Roles are global across channels: `user` can chat, `moderator` can pin messages, edit channel names and descriptions, permanently ban, and temporarily mute users, and `admin` can also create channels/accounts, assign roles, and review recent messages and banned accounts. The admin-only Audit logs page filters and searches the latest 100 recorded moderation events, with pagination and per-event details. Staff cannot act on admins; moderators also cannot act on other moderators. The database enforces these rules and the last admin cannot be demoted. Bans are permanent; mutes can last from one minute to seven days. New admin-created accounts start as users and are forced to replace their one-time password before accessing chat. Account and channel creation, plus voice mute and disconnect actions, are included in the moderation history.
+Roles are global across channels: `user` can chat, `moderator` can pin messages, edit channel names and descriptions, delete channels, permanently ban, and temporarily mute users, and `admin` can also create channels/accounts, assign roles, and review recent messages and banned accounts. Channel deletion removes its messages and attachments, is recorded in moderation history, and is blocked if it would leave the workspace without a channel. The admin-only Audit logs page filters and searches the latest 100 recorded moderation events, with pagination and per-event details. Staff cannot act on admins; moderators also cannot act on other moderators. The database enforces these rules and the last admin cannot be demoted. Bans are permanent; mutes can last from one minute to seven days. New admin-created accounts start as users and are forced to replace their one-time password before accessing chat. Account creation, channel creation/deletion, and voice mute and disconnect actions are included in the moderation history.
 
 The left navigation provides Chat, Voice, Members, Search, Inbox, and Alerts to signed-in users. Admins can open Audit logs as an overlay dropdown on desktop or as a full page on mobile. Standard users only see user-role accounts in the member list; moderators and admins see all members. Members can edit their own display name, avatar, bio, and custom status; presence shows online, idle, or offline and last-active time. Members can add/remove friends, block/unblock members, and start private conversations unless either participant has blocked the other. Blocking does not remove either person's public-channel messages.
 

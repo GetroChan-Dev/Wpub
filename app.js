@@ -582,6 +582,21 @@ class ChatService {
     if (error) throw error;
   }
 
+  async deleteChannel(channelId) {
+    const { data, error } = await this.client.rpc("admin_delete_channel", {
+      p_channel_id: channelId,
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  async removeChatAttachments(paths) {
+    for (let start = 0; start < paths.length; start += 100) {
+      const { error } = await this.client.storage.from("chat-uploads").remove(paths.slice(start, start + 100));
+      if (error) throw error;
+    }
+  }
+
   async moderate(action, targetUserId, reason, durationMinutes) {
     const args = action === "mute"
       ? { p_target_user_id: targetUserId, p_reason: reason, p_duration_minutes: durationMinutes }
@@ -1084,6 +1099,7 @@ class ChatApp {
       attachmentSelectionName: document.querySelector("#attachment-selection-name"),
       clearAttachmentButton: document.querySelector("#clear-attachment-button"),
       channelSelect: document.querySelector("#channel-select"),
+      channelDescription: document.querySelector("#channel-description"),
       membersList: document.querySelector("#members-list"),
       memberCount: document.querySelector("#member-count"),
       profileForm: document.querySelector("#profile-form"),
@@ -1138,6 +1154,7 @@ class ChatApp {
       editChannelTarget: document.querySelector("#edit-channel-target"),
       editChannelName: document.querySelector("#edit-channel-name"),
       editChannelDescription: document.querySelector("#edit-channel-description"),
+      deleteChannelButton: document.querySelector("#delete-channel-button"),
       createUserForm: document.querySelector("#create-user-form"),
       newUserName: document.querySelector("#new-user-name"),
       newUserEmail: document.querySelector("#new-user-email"),
@@ -1348,6 +1365,7 @@ class ChatApp {
     this.elements.createChannelForm.addEventListener("submit", (event) => this.handleCreateChannel(event));
     this.elements.editChannelForm.addEventListener("submit", (event) => this.handleChannelEdit(event));
     this.elements.editChannelTarget.addEventListener("change", () => this.populateChannelEditForm());
+    this.elements.deleteChannelButton.addEventListener("click", () => this.handleChannelDelete());
     this.elements.createUserForm.addEventListener("submit", (event) => this.handleCreateUser(event));
     this.elements.messageInput.addEventListener("input", () => {
       this.elements.messageInput.style.height = "auto";
@@ -1665,6 +1683,7 @@ class ChatApp {
     this.currentChannelId = channelId;
     this.chatService.setActiveChannel(channelId);
     const channel = this.channels.find((entry) => entry.id === channelId);
+    this.elements.channelDescription.textContent = channel?.description || "Public channel";
     this.elements.voiceChannelName.textContent = channel?.name || "Select a channel";
     this.updateVoiceRoomHeading();
   }
@@ -3364,6 +3383,37 @@ class ChatApp {
     this.elements.editChannelDescription.value = channel?.description || "";
   }
 
+  async handleChannelDelete() {
+    const channelId = this.elements.editChannelTarget.value;
+    const channel = this.channels.find((entry) => entry.id === channelId);
+    if (!channel) {
+      this.showToast("Choose a channel first.", true);
+      return;
+    }
+    if (!window.confirm(`Delete #${channel.name} and permanently remove its messages and attachments? This cannot be undone.`)) return;
+
+    this.elements.deleteChannelButton.disabled = true;
+    try {
+      const attachmentPaths = await this.chatService.deleteChannel(channelId);
+      const fallbackChannel = this.channels.find((entry) => entry.id !== channelId);
+      const nextChannelId = this.currentChannelId === channelId
+        ? fallbackChannel?.id
+        : this.currentChannelId;
+      await this.loadChannels(nextChannelId);
+      try {
+        await this.chatService.removeChatAttachments(attachmentPaths);
+      } catch (error) {
+        this.showToast(`Channel deleted, but its attachments could not all be removed: ${error.message}`, true);
+        return;
+      }
+      this.showToast(`Channel #${channel.name} deleted.`);
+    } catch (error) {
+      this.showToast(error.message, true);
+    } finally {
+      this.elements.deleteChannelButton.disabled = false;
+    }
+  }
+
   async handleCreateUser(event) {
     event.preventDefault();
     this.elements.createdUserCredentials.hidden = true;
@@ -3517,6 +3567,7 @@ class ChatApp {
       message_unpinned: "Message unpinned",
       channel_created: "Channel created",
       channel_updated: "Channel updated",
+      channel_deleted: "Channel deleted",
     };
     return labels[action] || action.replace(/_/g, " ");
   }
