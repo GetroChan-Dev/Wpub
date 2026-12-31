@@ -64,6 +64,14 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "Your session is invalid. Sign in again." }, 401);
     }
 
+    const { data: ban, error: banError } = await caller
+      .from("user_bans")
+      .select("user_id")
+      .eq("user_id", userData.user.id)
+      .maybeSingle();
+    if (banError) return jsonResponse({ error: "Could not verify your voice access." }, 403);
+    if (ban) return jsonResponse({ error: "Banned accounts cannot join voice." }, 403);
+
     const { data: profile, error: profileError } = await caller
       .from("profiles")
       .select("user_id")
@@ -103,7 +111,7 @@ Deno.serve(async (request) => {
     const canPublishVideo = true;
     const token = new AccessToken(livekitApiKey, livekitApiSecret, {
       identity: userData.user.id,
-      ttl: "1h",
+      ttl: "5m",
     });
     token.addGrant({
       roomJoin: true,

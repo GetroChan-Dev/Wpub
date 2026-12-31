@@ -181,6 +181,19 @@ as $$
   )
 $$;
 
+create or replace function public.staff_user_is_banned(p_target_user_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select public.current_app_role() in ('admin', 'moderator')
+    and exists (
+      select 1 from public.user_bans as b where b.user_id = p_target_user_id
+    )
+$$;
+
 create or replace function public.is_user_muted()
 returns boolean
 language sql
@@ -1095,6 +1108,8 @@ revoke all on function public.current_app_role() from public, anon;
 grant execute on function public.current_app_role() to authenticated;
 revoke all on function public.is_user_banned() from public, anon;
 grant execute on function public.is_user_banned() to authenticated;
+revoke all on function public.staff_user_is_banned(uuid) from public, anon;
+grant execute on function public.staff_user_is_banned(uuid) to authenticated;
 revoke all on function public.is_user_muted() from public, anon;
 grant execute on function public.is_user_muted() to authenticated;
 revoke all on function public.is_account_ready() from public, anon;

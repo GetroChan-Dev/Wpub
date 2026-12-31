@@ -43,22 +43,6 @@ class AuthService {
     return data;
   }
 
-  async moderateVoiceParticipant(channelId, voiceRoomId, targetUserId, action) {
-    const { data, error } = await this.client.functions.invoke("voice-moderate", {
-      body: { channelId, voiceRoomId, targetUserId, action },
-    });
-    if (error) {
-      const response = error.context;
-      if (response && typeof response.json === "function") {
-        const result = await response.json();
-        if (result.error) throw new Error(result.error);
-      }
-      throw error;
-    }
-    if (data?.error) throw new Error(data.error);
-    return data;
-  }
-
   async signOut() {
     const { error } = await this.client.auth.signOut();
     if (error) throw error;
@@ -90,6 +74,36 @@ class ChatService {
     this.isTyping = false;
     this.lastTypingSentAt = 0;
     this.typingUsers = new Map();
+  }
+
+  async invokeVoiceModeration(body) {
+    const { data, error } = await this.client.functions.invoke("voice-moderate", {
+      body,
+    });
+    if (error) {
+      const response = error.context;
+      if (response && typeof response.json === "function") {
+        const result = await response.json();
+        if (result.error) throw new Error(result.error);
+      }
+      throw error;
+    }
+    if (data?.error) throw new Error(data.error);
+    return data;
+  }
+
+  async moderateVoiceParticipant(channelId, voiceRoomId, targetUserId, action) {
+    return this.invokeVoiceModeration({ channelId, voiceRoomId, targetUserId, action });
+  }
+
+  async syncVoiceAccountModeration(targetUserId, action) {
+    const voiceAction = {
+      ban: "disconnect-all",
+      mute: "mute-account",
+      unmute: "unmute-account",
+    }[action];
+    if (!voiceAction) throw new Error("Choose a valid account moderation action.");
+    return this.invokeVoiceModeration({ targetUserId, action: voiceAction });
   }
 
   async getProfiles() {
@@ -3315,7 +3329,20 @@ class ChatApp {
         Number(this.elements.muteDuration.value),
       );
       const pastTense = { mute: "muted", unmute: "unmuted", ban: "banned", unban: "unbanned" }[action];
-      this.showToast(`Member ${pastTense}.`);
+      let voiceSyncError = null;
+      if (["mute", "unmute", "ban"].includes(action)) {
+        try {
+          await this.chatService.syncVoiceAccountModeration(targetUserId, action);
+        } catch (error) {
+          voiceSyncError = error.message;
+        }
+      }
+      this.showToast(
+        voiceSyncError
+          ? `Member ${pastTense}, but voice access could not be fully updated: ${voiceSyncError}`
+          : `Member ${pastTense}.`,
+        Boolean(voiceSyncError),
+      );
       await this.refreshProfiles();
       if (this.currentUserRole === "admin") await this.loadStaffBacklog();
     } catch (error) {

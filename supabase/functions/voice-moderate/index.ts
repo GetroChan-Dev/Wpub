@@ -8,6 +8,7 @@ const corsHeaders = {
 };
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const voiceRoomIds = ["general", "gaming", "music"];
+const voiceRoomNamePattern = /^gather-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}-(general|gaming|music)$/i;
 
 function jsonResponse(body: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -51,11 +52,14 @@ Deno.serve(async (request) => {
   const voiceRoomId = typeof body.voiceRoomId === "string" ? body.voiceRoomId : "";
   const targetUserId = typeof body.targetUserId === "string" ? body.targetUserId : "";
   const action = typeof body.action === "string" ? body.action : "";
-  if (!uuidPattern.test(channelId) || !uuidPattern.test(targetUserId)) {
-    return jsonResponse({ error: "Choose a valid channel and participant." }, 400);
-  }
-  if (!voiceRoomIds.includes(voiceRoomId) || !["mute", "unmute", "disconnect"].includes(action)) {
+  const roomAction = ["mute", "unmute", "disconnect"].includes(action);
+  const accountAction = ["disconnect-all", "mute-account", "unmute-account"].includes(action);
+  if (!uuidPattern.test(targetUserId)) return jsonResponse({ error: "Choose a valid participant." }, 400);
+  if (!roomAction && !accountAction) {
     return jsonResponse({ error: "Choose a valid voice moderation action." }, 400);
+  }
+  if (roomAction && (!uuidPattern.test(channelId) || !voiceRoomIds.includes(voiceRoomId))) {
+    return jsonResponse({ error: "Choose a valid channel and voice room." }, 400);
   }
 
   try {
@@ -71,10 +75,9 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "You cannot moderate your own voice connection." }, 403);
     }
 
-    const [actorResult, targetResult, channelResult] = await Promise.all([
+    const [actorResult, targetResult] = await Promise.all([
       caller.from("profiles").select("role").eq("user_id", userData.user.id).maybeSingle(),
       caller.from("profiles").select("role").eq("user_id", targetUserId).maybeSingle(),
-      caller.from("channels").select("id").eq("id", channelId).maybeSingle(),
     ]);
     if (actorResult.error) return jsonResponse({ error: "Could not verify your voice moderation role." }, 500);
     if (!actorResult.data || !["admin", "moderator"].includes(actorResult.data.role)) {
@@ -84,8 +87,12 @@ Deno.serve(async (request) => {
     if (!targetResult.data) {
       return jsonResponse({ error: "Participant profile not found." }, 404);
     }
-    if (channelResult.error) return jsonResponse({ error: "Could not verify the selected chat channel." }, 500);
-    if (!channelResult.data) return jsonResponse({ error: "The selected chat channel is unavailable." }, 404);
+    if (roomAction) {
+      const { data: channel, error: channelError } = await caller.from("channels")
+        .select("id").eq("id", channelId).maybeSingle();
+      if (channelError) return jsonResponse({ error: "Could not verify the selected chat channel." }, 500);
+      if (!channel) return jsonResponse({ error: "The selected chat channel is unavailable." }, 404);
+    }
     if (
       targetResult.data.role === "admin"
       || (actorResult.data.role === "moderator" && targetResult.data.role !== "user")
@@ -95,6 +102,81 @@ Deno.serve(async (request) => {
 
     const roomName = `gather-${channelId}-${voiceRoomId}`;
     const roomService = new RoomServiceClient(livekitUrl, livekitApiKey, livekitApiSecret);
+    if (accountAction) {
+      if (action === "disconnect-all") {
+        const { data: isBanned, error: banError } = await caller.rpc("staff_user_is_banned", {
+          p_target_user_id: targetUserId,
+        });
+        if (banError) return jsonResponse({ error: "Could not verify the member's ban status." }, 500);
+        if (!isBanned) return jsonResponse({ error: "The member must be banned before all voice sessions are disconnected." }, 409);
+      }
+
+      let mute: { user_id: string } | null = null;
+      if (action !== "disconnect-all") {
+        const { data, error } = await caller.from("user_mutes")
+          .select("user_id").eq("user_id", targetUserId)
+          .gt("muted_until", new Date().toISOString()).maybeSingle();
+        if (error) return jsonResponse({ error: "Could not verify the member's mute status." }, 500);
+        mute = data;
+      }
+      if (action === "mute-account" && !mute) {
+        return jsonResponse({ error: "The member must have an active account mute before voice is muted." }, 409);
+      }
+
+      const rooms = (await roomService.listRooms()).filter((room) => voiceRoomNamePattern.test(room.name));
+      let affectedRooms = 0;
+      const failures: string[] = [];
+      for (const room of rooms) {
+        try {
+          const participants = await roomService.listParticipants(room.name);
+          if (!participants.some((participant) => participant.identity === targetUserId)) continue;
+          if (action === "disconnect-all") {
+            await roomService.removeParticipant(room.name, targetUserId);
+            affectedRooms += 1;
+            continue;
+          }
+
+          const { data: roomMute, error: roomMuteError } = await caller.from("voice_room_mutes")
+            .select("user_id")
+            .eq("room_name", room.name)
+            .eq("user_id", targetUserId)
+            .maybeSingle();
+          if (roomMuteError) throw new Error(`Could not verify room mute status: ${roomMuteError.message}`);
+          const canPublishAudio = !mute && !roomMute;
+          await roomService.updateParticipant(room.name, targetUserId, {
+            permission: {
+              canPublish: true,
+              canPublishSources: [
+                ...(canPublishAudio ? [TrackSource.MICROPHONE] : []),
+                TrackSource.CAMERA,
+              ],
+              canSubscribe: true,
+              canPublishData: false,
+            },
+          });
+          for (const participant of participants) {
+            if (participant.identity !== targetUserId) continue;
+            for (const track of participant.tracks || []) {
+              if (track.source === TrackSource.MICROPHONE && track.sid) {
+                await roomService.mutePublishedTrack(room.name, targetUserId, track.sid, !canPublishAudio);
+              }
+            }
+          }
+          affectedRooms += 1;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "unknown error";
+          failures.push(`${room.name}: ${message}`);
+        }
+      }
+      if (failures.length) {
+        return jsonResponse({
+          error: `Voice permissions were updated in ${affectedRooms} room(s), but failed in ${failures.length}: ${failures.join("; ")}`,
+          affectedRooms,
+        }, 502);
+      }
+      return jsonResponse({ ok: true, affectedRooms });
+    }
+
     const participants = await roomService.listParticipants(roomName);
     const participant = participants.find((entry) => entry.identity === targetUserId);
     if (action === "disconnect") {

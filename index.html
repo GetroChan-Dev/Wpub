@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#111315">
+    <meta name="theme-color" content="#080b12">
     <title>Gather — group chat</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -59,7 +59,10 @@
         <section class="chat-panel" aria-label="Group chat">
           <header class="chat-header">
             <div class="channel-title">
-              <span class="channel-hash">#</span>
+              <div class="channel-avatar" id="channel-avatar" aria-hidden="true">
+                <span id="channel-avatar-fallback">#</span>
+                <img id="channel-avatar-image" alt="" hidden>
+              </div>
               <div>
                 <label class="visually-hidden" for="channel-select">Chat channel</label>
                 <select class="channel-select" id="channel-select" aria-label="Chat channel">
@@ -329,7 +332,7 @@
               </section>
               <section class="tool-card channel-edit-card">
                 <div class="card-heading">
-                  <div><h2>Manage channels</h2><p>Admins and moderators can rename, update, or remove any channel.</p></div>
+                  <div><h2>Manage channels</h2><p>Admins and moderators can rename, update descriptions and pictures, or remove any channel.</p></div>
                 </div>
                 <form class="form-grid" id="edit-channel-form">
                   <label class="form-field">
@@ -343,6 +346,18 @@
                   <label class="form-field">
                     <span>Description</span>
                     <input id="edit-channel-description" type="text" maxlength="160">
+                  </label>
+                  <label class="form-field">
+                    <span>Channel picture (JPG, PNG, WebP; max 5 MB)</span>
+                    <input id="edit-channel-logo" type="file" accept="image/jpeg,image/png,image/webp">
+                  </label>
+                  <div class="channel-picture-preview">
+                    <img id="edit-channel-logo-preview" alt="Channel picture preview" hidden>
+                    <span id="edit-channel-logo-placeholder">No channel picture</span>
+                  </div>
+                  <label class="channel-picture-remove" id="remove-channel-logo-row" hidden>
+                    <input id="remove-channel-logo" type="checkbox">
+                    <span>Remove current picture</span>
                   </label>
                   <button class="primary-button" type="submit">Save channel</button>
                 </form>
