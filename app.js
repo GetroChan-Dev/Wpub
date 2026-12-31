@@ -135,14 +135,15 @@ class ChatService {
     return { ban: banResult.data, mute: muteResult.data };
   }
 
-  async getMessages(channelId, limit = 100) {
-    const { data, error } = await this.client
+  async getMessages(channelId, limit = 50, before = null) {
+    let query = this.client
       .from("messages")
       .select("id, content, created_at, user_id, channel_id, parent_message_id, attachment_path, attachment_name, attachment_mime_type, is_pinned, pinned_at, pinned_by, profiles!messages_user_id_fkey(username, avatar_path, custom_status)")
       .eq("channel_id", channelId)
       .is("parent_message_id", null)
-      .order("created_at", { ascending: false })
-      .limit(limit);
+      .order("created_at", { ascending: false });
+    if (before) query = query.lt("created_at", before);
+    const { data, error } = await query.limit(limit);
     if (error) throw error;
     return data;
   }
@@ -155,7 +156,7 @@ class ChatService {
     const { data, error } = await this.client
       .from("messages")
       .insert({
-        content: content || attachment?.name || "Shared a file",
+        content: content || null,
         user_id: userData.user.id,
         channel_id: channelId,
         parent_message_id: parentMessageId,
@@ -172,6 +173,7 @@ class ChatService {
   subscribe(user, onInsert, onChannelsChange, onProfilesChange, onPresenceChange, onTypingChange, onModerationChange, onError, onReady, onReactionChange, onNotificationChange, onDirectMessageChange, onSocialChange, onVoiceRoomMuteChange) {
     this.currentUserId = user.id;
     this.currentUsername = user.username;
+    this.subscriptionArgs = arguments;
     this.subscription = this.client
       .channel("group-chat-messages", {
         config: {
@@ -179,10 +181,10 @@ class ChatService {
           presence: { key: user.id },
         },
       })
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (payload) => {
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `channel_id=eq.${this.currentChannelId}` }, (payload) => {
         this.getMessage(payload.new.id).then(onInsert).catch(onError);
       })
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, (payload) => {
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages", filter: `channel_id=eq.${this.currentChannelId}` }, (payload) => {
         this.getMessage(payload.new.id).then(onInsert).catch(onError);
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "channels" }, onChannelsChange)
@@ -314,10 +316,21 @@ class ChatService {
   }
 
   setActiveChannel(channelId) {
-    if (this.currentChannelId === channelId) return;
+    const changed = this.currentChannelId !== channelId;
+    if (!changed) return;
     this.currentChannelId = channelId;
     for (const entry of this.typingUsers.values()) window.clearTimeout(entry.timeout);
     this.typingUsers.clear();
+    if (this.subscription && this.subscriptionArgs) {
+      this.unsubscribe().then(() => {
+        this.currentChannelId = channelId;
+        this.subscribe(...this.subscriptionArgs);
+      }).catch((error) => {
+        if (typeof this.subscriptionArgs[6] === "function") {
+          this.subscriptionArgs[6](error);
+        }
+      });
+    }
   }
 
   async getMessage(id) {
@@ -403,9 +416,11 @@ class ChatService {
       "video/mp4", "video/webm", "video/quicktime",
     ]);
     if (!supportedTypes.has(file.type)) throw new Error("Choose an image, document, or MP4/WebM/MOV video.");
-    if (!this.currentUserId) throw new Error("Sign in before uploading files.");
+    const { data: userData, error: userError } = await this.client.auth.getUser();
+    if (userError) throw userError;
+    if (!userData.user) throw new Error("Sign in before uploading files.");
     const safeName = file.name.replace(/[^\w.-]+/g, "_").slice(0, 120) || "attachment";
-    const path = `${scope}/${targetId}/${this.currentUserId}/${Date.now()}-${safeName}`;
+    const path = `${scope}/${targetId}/${userData.user.id}/${Date.now()}-${safeName}`;
     const { error } = await this.client.storage.from("chat-uploads").upload(path, file, {
       contentType: file.type,
       upsert: false,
@@ -532,7 +547,7 @@ class ChatService {
     const { data, error } = await this.client.from("direct_messages").insert({
       conversation_id: conversationId,
       sender_id: this.currentUserId,
-      content: content || attachment?.name || "Shared a file",
+      content: content || null,
       attachment_path: attachment?.path || null,
       attachment_name: attachment?.name || null,
       attachment_mime_type: attachment?.mimeType || null,
@@ -1055,6 +1070,9 @@ class ChatApp {
     this.voiceMutedUserIds = new Set();
     this.voiceVideoTiles = new Map();
     this.messageLoadId = 0;
+    this.oldestLoadedMessageAt = null;
+    this.loadingOlderMessages = false;
+    this.hasOlderMessages = true;
     this.authMode = "login";
     this.messageIds = new Set();
     this.profiles = [];
@@ -1351,6 +1369,9 @@ class ChatApp {
       this.updateTypingIndicator([]);
       this.loadMessages();
     });
+    this.elements.messages.addEventListener("scroll", () => {
+      if (this.elements.messages.scrollTop < 40) this.loadOlderMessages();
+    }, { passive: true });
     document.querySelector("#mute-button").addEventListener("click", () => this.handleModeration("mute"));
     document.querySelector("#unmute-button").addEventListener("click", () => this.handleModeration("unmute"));
     document.querySelector("#ban-button").addEventListener("click", () => this.handleModeration("ban"));
@@ -2247,8 +2268,13 @@ class ChatApp {
     this.chatService.setTyping(false).catch((error) => this.showToast(error.message, true));
     this.elements.sendButton.disabled = true;
     let uploadedAttachment = null;
+    let failureStage = "sending the message";
     try {
-      if (file) uploadedAttachment = await this.chatService.uploadChatAttachment(file, "channel", this.currentChannelId);
+      if (file) {
+        failureStage = "uploading the attachment";
+        uploadedAttachment = await this.chatService.uploadChatAttachment(file, "channel", this.currentChannelId);
+      }
+      failureStage = "saving the message";
       const message = await this.chatService.sendMessage(content, this.currentChannelId, null, uploadedAttachment);
       uploadedAttachment = null;
       if (message.channel_id === this.currentChannelId) this.renderMessage(message);
@@ -2257,7 +2283,7 @@ class ChatApp {
       this.clearSelectedAttachment("channel");
       this.elements.messageInput.focus();
     } catch (error) {
-      let failureMessage = error.message || "Message could not be sent.";
+      let failureMessage = `${failureStage}: ${error.message || "Message could not be sent."}`;
       if (uploadedAttachment) {
         try {
           await this.chatService.removeChatAttachment(uploadedAttachment.path);
@@ -2275,6 +2301,9 @@ class ChatApp {
   async loadMessages() {
     if (!this.currentChannelId) return;
     const requestId = ++this.messageLoadId;
+    this.oldestLoadedMessageAt = null;
+    this.hasOlderMessages = true;
+    this.loadingOlderMessages = false;
     this.clearMessages();
     this.elements.messages.innerHTML = '<div class="loading-state"><span class="loading-spinner" aria-hidden="true"></span><span>Getting the conversation started…</span></div>';
     try {
@@ -2286,6 +2315,9 @@ class ChatApp {
         this.loadPinnedMessages().catch((error) => this.showToast(error.message, true));
         return;
       }
+      this.hasOlderMessages = messages.length === 50;
+      this.oldestLoadedMessageAt = messages.length ? messages[messages.length - 1].created_at : null;
+      if (this.hasOlderMessages) this.addLoadOlderButton();
       messages.reverse().forEach((message) => this.renderMessage(message));
       this.refreshMessageReactions().catch((error) => this.showToast(error.message, true));
       this.refreshMessageReplyPreviews().catch((error) => this.showToast(error.message, true));
@@ -2297,7 +2329,45 @@ class ChatApp {
     }
   }
 
-  renderMessage(message) {
+  addLoadOlderButton() {
+    if (this.elements.messages.querySelector("[data-load-older]")) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary-button load-older-button";
+    button.dataset.loadOlder = "true";
+    button.textContent = "Load older messages";
+    button.addEventListener("click", () => this.loadOlderMessages());
+    this.elements.messages.prepend(button);
+  }
+
+  async loadOlderMessages() {
+    if (!this.currentChannelId || !this.oldestLoadedMessageAt || this.loadingOlderMessages || !this.hasOlderMessages) return;
+    this.loadingOlderMessages = true;
+    const button = this.elements.messages.querySelector("[data-load-older]");
+    if (button) button.disabled = true;
+    const previousHeight = this.elements.messages.scrollHeight;
+    try {
+      const messages = await this.chatService.getMessages(this.currentChannelId, 50, this.oldestLoadedMessageAt);
+      if (messages.length === 0) {
+        this.hasOlderMessages = false;
+        button?.remove();
+        return;
+      }
+      this.hasOlderMessages = messages.length === 50;
+      this.oldestLoadedMessageAt = messages[messages.length - 1].created_at;
+      messages.reverse().forEach((message) => this.renderMessage(message, true));
+      if (!this.hasOlderMessages) button?.remove();
+      else if (button) button.disabled = false;
+      this.elements.messages.scrollTop += this.elements.messages.scrollHeight - previousHeight;
+    } catch (error) {
+      if (button) button.disabled = false;
+      this.showToast(`Could not load older messages: ${error.message}`, true);
+    } finally {
+      this.loadingOlderMessages = false;
+    }
+  }
+
+  renderMessage(message, prepend = false) {
     if (
       !message
       || message.channel_id !== this.currentChannelId
@@ -2329,7 +2399,13 @@ class ChatApp {
     time.textContent = this.formatTime(message.created_at);
     const text = document.createElement("p");
     text.className = "message-text";
-    this.appendMessageLinks(text, message.content || "");
+    const visualType = this.getVisualAttachmentType(message);
+    const isMediaOnly = visualType && (
+      !message.content
+      || message.content === message.attachment_name
+      || /^shared (a )?(image|video|file)$/i.test(message.content)
+    );
+    if (!isMediaOnly) this.appendMessageLinks(text, message.content || "");
     meta.append(name, time);
     content.append(meta, text);
     if (message.profiles?.custom_status) {
@@ -2401,8 +2477,14 @@ class ChatApp {
     });
     content.append(reactions, replyPreview, actions);
     article.append(avatar, content);
-    this.elements.messages.append(article);
-    this.elements.messages.scrollTop = this.elements.messages.scrollHeight;
+    if (prepend) {
+      const oldestArticle = this.elements.messages.querySelector("article[data-message-id]");
+      if (oldestArticle) oldestArticle.before(article);
+      else this.elements.messages.append(article);
+    } else {
+      this.elements.messages.append(article);
+      this.elements.messages.scrollTop = this.elements.messages.scrollHeight;
+    }
     this.renderReactionButtons(article, []);
   }
 
@@ -2455,12 +2537,39 @@ class ChatApp {
     element.replaceChildren(image);
   }
 
+  getVisualAttachmentType(item) {
+    const mimeType = item?.attachment_mime_type || "";
+    const name = (item?.attachment_name || "").toLowerCase();
+    if (mimeType.startsWith("video/") || /\.(mp4|webm|mov|m4v|avi|mkv)$/.test(name)) return "Video";
+    if (mimeType.startsWith("image/") || /\.(webp|png|jpe?g|gif|bmp|avif|heic)$/.test(name)) return "Image";
+    return null;
+  }
+
+  getAttachmentCaption(item) {
+    const visualType = this.getVisualAttachmentType(item);
+    if (!visualType) return item?.content || item?.attachment_name || "Shared a file";
+    const content = (item?.content || "").trim();
+    const name = (item?.attachment_name || "").trim();
+    if (!content || content === name || /^shared (a )?(image|video|file)$/i.test(content)) {
+      return visualType;
+    }
+    return content;
+  }
+
+  formatFileSize(bytes) {
+    if (!Number.isFinite(bytes) || bytes < 0) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
   renderAttachment(container, item) {
     const wrapper = document.createElement("div");
     wrapper.className = "message-attachment";
     const loading = document.createElement("span");
     loading.className = "attachment-loading";
-    loading.textContent = `Loading ${item.attachment_name || "attachment"}…`;
+    const visualType = this.getVisualAttachmentType(item);
+    loading.textContent = visualType ? `Loading ${visualType.toLowerCase()}…` : `Loading ${item.attachment_name || "attachment"}…`;
     wrapper.append(loading);
     container.append(wrapper);
     this.chatService.getAttachmentUrl(item.attachment_path).then((url) => {
@@ -2472,7 +2581,7 @@ class ChatApp {
         link.rel = "noopener noreferrer";
         const image = document.createElement("img");
         image.src = url;
-        image.alt = item.attachment_name || "Shared image";
+        image.alt = visualType ? `${visualType} attachment` : (item.attachment_name || "Shared image");
         image.loading = "lazy";
         link.append(image);
         wrapper.replaceChildren(link);
@@ -2481,7 +2590,7 @@ class ChatApp {
         video.src = url;
         video.controls = true;
         video.preload = "metadata";
-        video.setAttribute("aria-label", item.attachment_name || "Shared video");
+        video.setAttribute("aria-label", visualType ? "Shared video" : (item.attachment_name || "Shared video"));
         wrapper.replaceChildren(video);
       } else {
         const link = document.createElement("a");
@@ -2492,7 +2601,9 @@ class ChatApp {
         wrapper.replaceChildren(link);
       }
     }).catch((error) => {
-      loading.textContent = `Could not load ${item.attachment_name || "attachment"}.`;
+      loading.textContent = visualType
+        ? `Could not load ${visualType.toLowerCase()}.`
+        : `Could not load ${item.attachment_name || "attachment"}.`;
       this.showToast(`Could not load attachment: ${error.message}`, true);
     });
   }
@@ -2638,7 +2749,7 @@ class ChatApp {
       const title = document.createElement("span");
       title.textContent = message.profiles?.username || "Member";
       const preview = document.createElement("span");
-      preview.textContent = message.content || message.attachment_name || "Shared a file";
+      preview.textContent = this.getAttachmentCaption(message);
       button.append(title, preview);
       this.elements.pinnedMessages.append(button);
     }
@@ -2665,7 +2776,10 @@ class ChatApp {
     this.elements.threadTitle.textContent = `Replies to ${message.profiles?.username || "member"}`;
     this.elements.threadParentPreview.replaceChildren();
     const parentText = document.createElement("p");
-    this.appendMessageLinks(parentText, message.content || message.attachment_name || "Shared a file");
+    const parentCaption = this.getVisualAttachmentType(message)
+      ? this.getAttachmentCaption(message)
+      : (message.content || message.attachment_name || "Shared a file");
+    this.appendMessageLinks(parentText, parentCaption);
     this.elements.threadParentPreview.append(parentText);
     if (message.attachment_path) this.renderAttachment(this.elements.threadParentPreview, message);
     this.elements.threadOverlay.hidden = false;
@@ -3021,7 +3135,7 @@ class ChatApp {
       meta.textContent = `#${result.channels?.name || "channel"} · ${result.profiles?.username || "member"} · ${this.formatDateTime(result.created_at)}`;
       const content = document.createElement("span");
       content.className = "search-result-content";
-      content.textContent = result.content || result.attachment_name || "Shared a file";
+      content.textContent = this.getAttachmentCaption(result);
       button.append(meta, content);
       this.elements.searchResults.append(button);
     }
@@ -3154,7 +3268,13 @@ class ChatApp {
     time.textContent = this.formatTime(message.created_at);
     meta.append(author, time);
     const body = document.createElement("p");
-    this.appendMessageLinks(body, message.content || "");
+    const visualType = this.getVisualAttachmentType(message);
+    const isMediaOnly = visualType && (
+      !message.content
+      || message.content === message.attachment_name
+      || /^shared (a )?(image|video|file)$/i.test(message.content)
+    );
+    if (!isMediaOnly) this.appendMessageLinks(body, message.content || "");
     item.append(meta, body);
     if (message.attachment_path) this.renderAttachment(item, message);
     this.elements.directMessages.append(item);
@@ -3317,13 +3437,19 @@ class ChatApp {
     if (direct) {
       this.selectedDirectAttachment = file;
       this.elements.directAttachmentSelection.hidden = !file;
-      this.elements.directAttachmentSelectionName.textContent = file?.name || "";
+      const visualType = this.getVisualAttachmentType({ attachment_name: file?.name, attachment_mime_type: file?.type });
+      this.elements.directAttachmentSelectionName.textContent = visualType
+        ? `${visualType}${file?.size ? ` · ${this.formatFileSize(file.size)}` : ""}`
+        : (file?.name || "");
       this.elements.directSendButton.disabled = !this.currentConversationId
         || (!this.elements.directMessageInput.value.trim() && !file);
     } else {
       this.selectedAttachment = file;
       this.elements.attachmentSelection.hidden = !file;
-      this.elements.attachmentSelectionName.textContent = file?.name || "";
+      const visualType = this.getVisualAttachmentType({ attachment_name: file?.name, attachment_mime_type: file?.type });
+      this.elements.attachmentSelectionName.textContent = visualType
+        ? `${visualType}${file?.size ? ` · ${this.formatFileSize(file.size)}` : ""}`
+        : (file?.name || "");
       this.elements.sendButton.disabled = this.elements.messageInput.disabled
         || (!this.elements.messageInput.value.trim() && !file);
     }

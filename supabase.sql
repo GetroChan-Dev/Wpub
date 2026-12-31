@@ -1207,18 +1207,18 @@ create policy "Authenticated users can read chat uploads"
     and not public.is_user_banned()
     and (
       (
-        (storage.foldername(name))[1] = 'channel'
+        (storage.foldername(objects.name))[1] = 'channel'
         and exists (
           select 1 from public.channels c
-          where c.id::text = (storage.foldername(name))[2]
+          where c.id::text = (storage.foldername(objects.name))[2]
         )
       )
       or
       (
-        (storage.foldername(name))[1] = 'direct'
+        (storage.foldername(objects.name))[1] = 'direct'
         and exists (
           select 1 from public.direct_conversations c
-          where c.id::text = (storage.foldername(name))[2]
+          where c.id::text = (storage.foldername(objects.name))[2]
             and (c.user_a = auth.uid() or c.user_b = auth.uid())
             and not public.users_are_blocked(c.user_a, c.user_b)
         )
@@ -1232,21 +1232,21 @@ create policy "Users can upload chat attachments"
     and public.is_account_ready()
     and not public.is_user_banned()
     and not public.is_user_muted()
-    and (storage.foldername(name))[3] = auth.uid()::text
+    and (storage.foldername(objects.name))[3] = auth.uid()::text
     and (
       (
-        (storage.foldername(name))[1] = 'channel'
+        (storage.foldername(objects.name))[1] = 'channel'
         and exists (
           select 1 from public.channels c
-          where c.id::text = (storage.foldername(name))[2]
+          where c.id::text = (storage.foldername(objects.name))[2]
         )
       )
       or
       (
-        (storage.foldername(name))[1] = 'direct'
+        (storage.foldername(objects.name))[1] = 'direct'
         and exists (
           select 1 from public.direct_conversations c
-          where c.id::text = (storage.foldername(name))[2]
+          where c.id::text = (storage.foldername(objects.name))[2]
             and (c.user_a = auth.uid() or c.user_b = auth.uid())
             and not public.users_are_blocked(c.user_a, c.user_b)
         )
@@ -1258,15 +1258,15 @@ create policy "Users can delete their chat uploads"
   using (
     bucket_id = 'chat-uploads'
     and (
-      (storage.foldername(name))[3] = auth.uid()::text
+      (storage.foldername(objects.name))[3] = auth.uid()::text
       or (
-        (storage.foldername(name))[1] = 'channel'
+        (storage.foldername(objects.name))[1] = 'channel'
         and public.is_account_ready()
         and not public.is_user_banned()
         and public.current_app_role() in ('admin', 'moderator')
         and not exists (
           select 1 from public.channels c
-          where c.id::text = (storage.foldername(name))[2]
+          where c.id::text = (storage.foldername(objects.name))[2]
         )
       )
     )
@@ -1277,12 +1277,12 @@ create policy "Users can upload their avatar"
     bucket_id = 'avatars'
     and public.is_account_ready()
     and not public.is_user_banned()
-    and (storage.foldername(name))[1] = auth.uid()::text
+    and (storage.foldername(objects.name))[1] = auth.uid()::text
   );
 drop policy if exists "Users can replace their avatar" on storage.objects;
 create policy "Users can replace their avatar"
   on storage.objects for delete to authenticated
-  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+  using (bucket_id = 'avatars' and (storage.foldername(objects.name))[1] = auth.uid()::text);
 create policy "Staff can upload channel pictures"
   on storage.objects for insert to authenticated
   with check (
@@ -1290,10 +1290,10 @@ create policy "Staff can upload channel pictures"
     and public.is_account_ready()
     and not public.is_user_banned()
     and public.current_app_role() in ('admin', 'moderator')
-    and (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and (storage.foldername(objects.name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
     and exists (
       select 1 from public.channels c
-      where c.id::text = (storage.foldername(name))[1]
+      where c.id::text = (storage.foldername(objects.name))[1]
     )
   );
 create policy "Staff can delete channel pictures"
@@ -1303,7 +1303,7 @@ create policy "Staff can delete channel pictures"
     and public.is_account_ready()
     and not public.is_user_banned()
     and public.current_app_role() in ('admin', 'moderator')
-    and (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and (storage.foldername(objects.name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
   );
 
 do $$
