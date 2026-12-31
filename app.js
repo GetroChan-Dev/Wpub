@@ -1208,6 +1208,9 @@ class ChatApp {
       muteDuration: document.querySelector("#mute-duration"),
       roleTarget: document.querySelector("#role-target"),
       roleSelect: document.querySelector("#role-select"),
+      adminChannelRenameForm: document.querySelector("#admin-channel-rename-form"),
+      adminChannelRenameTarget: document.querySelector("#admin-channel-rename-target"),
+      adminChannelRenameName: document.querySelector("#admin-channel-rename-name"),
       createChannelForm: document.querySelector("#create-channel-form"),
       newChannelName: document.querySelector("#new-channel-name"),
       newChannelDescription: document.querySelector("#new-channel-description"),
@@ -1432,6 +1435,8 @@ class ChatApp {
       this.renderAuditLogs();
     });
     this.elements.createChannelForm.addEventListener("submit", (event) => this.handleCreateChannel(event));
+    this.elements.adminChannelRenameForm.addEventListener("submit", (event) => this.handleAdminChannelRename(event));
+    this.elements.adminChannelRenameTarget.addEventListener("change", () => this.populateAdminChannelRenameForm());
     this.elements.editChannelForm.addEventListener("submit", (event) => this.handleChannelEdit(event));
     this.elements.editChannelTarget.addEventListener("change", () => this.populateChannelEditForm());
     this.elements.editChannelLogo.addEventListener("change", () => this.handleChannelLogoChange());
@@ -2136,6 +2141,22 @@ class ChatApp {
       this.elements.editChannelTarget.value = this.channels[0].id;
     }
     this.populateChannelEditForm();
+    const renameSelectedId = this.elements.adminChannelRenameTarget.value;
+    this.elements.adminChannelRenameTarget.replaceChildren();
+    for (const channel of this.channels) {
+      const option = document.createElement("option");
+      option.value = channel.id;
+      option.textContent = `#${channel.name}`;
+      this.elements.adminChannelRenameTarget.append(option);
+    }
+    if (this.channels.some((channel) => channel.id === renameSelectedId)) {
+      this.elements.adminChannelRenameTarget.value = renameSelectedId;
+    } else if (this.channels.some((channel) => channel.id === selectedId)) {
+      this.elements.adminChannelRenameTarget.value = selectedId;
+    } else if (this.channels.length > 0) {
+      this.elements.adminChannelRenameTarget.value = this.channels[0].id;
+    }
+    this.populateAdminChannelRenameForm();
     const selected = this.channels.find((channel) => channel.id === selectedId)
       || this.channels.find((channel) => channel.name === "the-commons")
       || this.channels[0];
@@ -3327,7 +3348,7 @@ class ChatApp {
         && "Notification" in window
         && Notification.permission === "granted") {
         for (const item of newItems) {
-          new Notification(item.profiles?.username || "Gather", {
+          new Notification(item.profiles?.username || "JellyFish", {
             body: `${item.kind === "reply" ? "Replied to your message" : "Mentioned you"}: ${item.content || ""}`,
           });
         }
@@ -3562,6 +3583,50 @@ class ChatApp {
     } catch (error) {
       this.showToast(error.message, true);
     }
+  }
+
+  async handleAdminChannelRename(event) {
+    event.preventDefault();
+    if (this.currentUserRole !== "admin") {
+      this.showToast("Only admins can rename channels here.", true);
+      return;
+    }
+    const channelId = this.elements.adminChannelRenameTarget.value;
+    const channel = this.channels.find((entry) => entry.id === channelId);
+    if (!channel) {
+      this.showToast("Choose a channel first.", true);
+      return;
+    }
+    const name = this.elements.adminChannelRenameName.value.trim();
+    if (name.toLowerCase() === channel.name) {
+      this.showToast("That channel already has this name.");
+      return;
+    }
+    const submitButton = this.elements.adminChannelRenameForm.querySelector('button[type="submit"]');
+    submitButton.disabled = true;
+    let renamed = false;
+    try {
+      await this.chatService.updateChannel(channelId, name, channel.description || "", channel.logo_path || null);
+      renamed = true;
+      await this.loadChannels(this.currentChannelId);
+      this.elements.adminChannelRenameTarget.value = channelId;
+      this.populateAdminChannelRenameForm();
+      this.showToast(`Channel renamed to #${name.toLowerCase()}.`);
+    } catch (error) {
+      this.showToast(
+        renamed
+          ? `Channel was renamed, but the channel list could not refresh: ${error.message}`
+          : error.message,
+        true,
+      );
+    } finally {
+      submitButton.disabled = false;
+    }
+  }
+
+  populateAdminChannelRenameForm() {
+    const channel = this.channels.find((entry) => entry.id === this.elements.adminChannelRenameTarget.value);
+    this.elements.adminChannelRenameName.value = channel?.name || "";
   }
 
   async handleChannelEdit(event) {

@@ -4,19 +4,20 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#080b12">
-    <title>Gather — group chat</title>
+    <title>JellyFish — group chat</title>
+    <link rel="icon" type="image/svg+xml" href="./jellyfish-mark.svg">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=20270101">
-    <script type="module" src="./app.js?v=20270101"></script>
+    <link rel="stylesheet" href="./styles.css?v=20270102">
+    <script type="module" src="./app.js?v=20270102"></script>
   </head>
   <body>
     <main class="app-shell">
       <aside class="app-sidebar" aria-label="Main navigation">
-        <div class="sidebar-brand" aria-label="Gather workspace">
-          <span class="brand-mark" aria-hidden="true">G</span>
-          <span class="brand-copy"><strong>Gather</strong><small>GROUP CHAT</small></span>
+        <div class="sidebar-brand" aria-label="JellyFish workspace">
+          <img class="brand-mark" src="./jellyfish-mark.svg" alt="">
+          <span class="brand-copy"><strong>JellyFish</strong><small>GROUP CHAT</small></span>
         </div>
         <span class="sidebar-label">Workspace</span>
         <nav class="sidebar-nav" aria-label="Workspace">
@@ -397,6 +398,21 @@
                     </label>
                   </div>
                   <button class="primary-button" id="assign-role-button" type="button">Save role</button>
+                </section>
+
+                <section class="tool-card admin-only" hidden>
+                  <div class="card-heading"><div><h2>Rename a chat channel</h2><p>Choose a channel and give it a new name.</p></div></div>
+                  <form class="form-grid" id="admin-channel-rename-form">
+                    <label class="form-field">
+                      <span>Channel</span>
+                      <select id="admin-channel-rename-target" required></select>
+                    </label>
+                    <label class="form-field">
+                      <span>New channel name</span>
+                      <input id="admin-channel-rename-name" type="text" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9\-]*" required>
+                    </label>
+                    <button class="primary-button" type="submit">Rename channel</button>
+                  </form>
                 </section>
 
                 <section class="tool-card admin-only" hidden>
