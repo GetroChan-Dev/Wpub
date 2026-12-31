@@ -109,7 +109,7 @@ class ChatService {
   async getProfiles() {
     const { data, error } = await this.client
       .from("profiles")
-      .select("user_id, username, role, bio, avatar_path, custom_status, last_active_at")
+      .select("user_id, username, role, bio, avatar_path, custom_status, last_active_at, created_at")
       .order("username", { ascending: true });
     if (error) throw error;
     return data;
@@ -356,7 +356,7 @@ class ChatService {
   async getRecentReplies(messageIds) {
     if (!messageIds.length) return [];
     const { data, error } = await this.client.from("messages")
-      .select("id, parent_message_id, content, created_at, profiles!messages_user_id_fkey(username)")
+      .select("id, parent_message_id, user_id, content, created_at, profiles!messages_user_id_fkey(username)")
       .in("parent_message_id", messageIds)
       .order("created_at", { ascending: false })
       .limit(300);
@@ -558,7 +558,7 @@ class ChatService {
 
   async getNotifications() {
     const { data, error } = await this.client.from("notifications")
-      .select("id, actor_id, kind, message_id, direct_message_id, content, created_at, read_at, profiles!notifications_actor_id_fkey(username)")
+      .select("id, actor_id, kind, message_id, direct_message_id, content, created_at, read_at, profiles!notifications_actor_id_fkey(username), messages!notifications_message_id_fkey(channel_id)")
       .order("created_at", { ascending: false }).limit(50);
     if (error) throw error;
     return data;
@@ -568,6 +568,18 @@ class ChatService {
     if (!ids.length) return;
     const { error } = await this.client.rpc("mark_notifications_read", { p_notification_ids: ids });
     if (error) throw error;
+  }
+
+  async searchChannelMessages(channelId, keyword) {
+    const { data, error } = await this.client.from("messages")
+      .select("id, content, created_at, user_id, channel_id, parent_message_id, attachment_path, attachment_name, attachment_mime_type, is_pinned, pinned_at, pinned_by, profiles!messages_user_id_fkey(username, avatar_path, custom_status), channels!messages_channel_id_fkey(name)")
+      .eq("channel_id", channelId)
+      .is("parent_message_id", null)
+      .ilike("content", `%${keyword}%`)
+      .order("created_at", { ascending: false })
+      .limit(50);
+    if (error) throw error;
+    return data;
   }
 
   async createChannel(name, description) {
@@ -1062,6 +1074,7 @@ class ChatApp {
     this.auditReturnView = "admin";
     this.currentAvatarPath = null;
     this.channelLogoPreviewUrl = null;
+    this.profileReturnFocus = null;
     this.socialState = { friendIds: new Set(), blockedIds: new Set() };
     this.currentThreadMessage = null;
     this.currentConversationId = null;
@@ -1138,6 +1151,25 @@ class ChatApp {
       channelDescription: document.querySelector("#channel-description"),
       channelAvatarFallback: document.querySelector("#channel-avatar-fallback"),
       channelAvatarImage: document.querySelector("#channel-avatar-image"),
+      channelMemberCount: document.querySelector("#channel-member-count"),
+      channelSearchButton: document.querySelector("#channel-search-button"),
+      channelNotificationsButton: document.querySelector("#channel-notifications-button"),
+      channelSearchOverlay: document.querySelector("#channel-search-overlay"),
+      channelSearchTitle: document.querySelector("#channel-search-title"),
+      channelSearchClose: document.querySelector("#channel-search-close"),
+      channelSearchForm: document.querySelector("#channel-search-form"),
+      channelSearchInput: document.querySelector("#channel-search-input"),
+      channelSearchResults: document.querySelector("#channel-search-results"),
+      memberProfileOverlay: document.querySelector("#member-profile-overlay"),
+      memberProfileClose: document.querySelector("#member-profile-close"),
+      memberProfileAvatar: document.querySelector("#member-profile-avatar"),
+      memberProfileName: document.querySelector("#member-profile-name"),
+      memberProfileStatus: document.querySelector("#member-profile-status"),
+      memberProfileRole: document.querySelector("#member-profile-role"),
+      memberProfileBio: document.querySelector("#member-profile-bio"),
+      memberProfileJoined: document.querySelector("#member-profile-joined"),
+      memberProfilePermissions: document.querySelector("#member-profile-permissions"),
+      memberProfileMessage: document.querySelector("#member-profile-message"),
       membersList: document.querySelector("#members-list"),
       memberCount: document.querySelector("#member-count"),
       profileForm: document.querySelector("#profile-form"),
@@ -1343,11 +1375,37 @@ class ChatApp {
       if (profile) this.elements.roleSelect.value = profile.role;
     });
     this.elements.channelSelect.addEventListener("change", () => {
+      const url = new URL(window.location.href);
+      url.searchParams.set("channel", this.elements.channelSelect.value);
+      url.hash = "";
+      window.history.replaceState(window.history.state, "", url);
       this.chatService.setTyping(false).catch((error) => this.showToast(error.message, true));
       this.setCurrentChannel(this.elements.channelSelect.value);
       this.updateTypingIndicator([]);
       this.loadMessages();
     });
+    this.elements.channelSearchButton.addEventListener("click", () => this.openChannelSearch());
+    this.elements.channelNotificationsButton.addEventListener("click", () => this.toggleChannelNotifications());
+    this.elements.channelSearchClose.addEventListener("click", () => this.closeChannelSearch());
+    this.elements.channelSearchOverlay.addEventListener("click", (event) => {
+      if (event.target === this.elements.channelSearchOverlay) this.closeChannelSearch();
+    });
+    this.elements.channelSearchForm.addEventListener("submit", (event) => this.handleChannelSearch(event));
+    this.elements.channelSearchResults.addEventListener("click", (event) => this.handleChannelSearchResult(event));
+    this.elements.memberProfileClose.addEventListener("click", () => this.closeMemberProfile());
+    this.elements.memberProfileOverlay.addEventListener("click", (event) => {
+      if (event.target === this.elements.memberProfileOverlay) this.closeMemberProfile();
+    });
+    this.elements.memberProfileMessage.addEventListener("click", () => this.messageFromMemberProfile());
+    this.elements.sidebarAvatar.addEventListener("click", () => {
+      if (this.currentUserId) this.openMemberProfile(this.currentUserId, this.elements.sidebarAvatar);
+    });
+    this.elements.sidebarName.addEventListener("click", () => {
+      if (this.currentUserId) this.openMemberProfile(this.currentUserId, this.elements.sidebarName);
+    });
+    for (const container of [this.elements.messages, this.elements.directMessages, this.elements.threadMessages]) {
+      container.addEventListener("click", (event) => this.handleProfileTrigger(event));
+    }
     this.elements.messages.addEventListener("scroll", () => {
       if (this.elements.messages.scrollTop < 40) this.loadOlderMessages();
     }, { passive: true });
@@ -1374,7 +1432,11 @@ class ChatApp {
       this.closeAuditDropdown();
     });
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") this.closeAuditDropdown(true);
+      if (event.key === "Escape") {
+        this.closeAuditDropdown(true);
+        this.closeChannelSearch();
+        this.closeMemberProfile();
+      }
     });
     window.addEventListener("resize", () => {
       if (window.innerWidth <= 640) this.closeAuditDropdown();
@@ -1739,6 +1801,8 @@ class ChatApp {
     this.chatService.setActiveChannel(channelId);
     const channel = this.channels.find((entry) => entry.id === channelId);
     this.elements.channelDescription.textContent = channel?.description || "Public channel";
+    this.updateChannelNotificationsButton(channel);
+    this.updateChannelNotificationsButton(channel);
     if (channel?.logo_path) {
       const logoUrl = this.chatService.getChannelLogoUrl(channel.logo_path);
       this.elements.channelAvatarImage.onerror = () => {
@@ -1759,6 +1823,29 @@ class ChatApp {
     }
     this.elements.voiceChannelName.textContent = channel?.name || "Select a channel";
     this.updateVoiceRoomHeading();
+  }
+
+  isChannelNotificationsMuted(channelId) {
+    return localStorage.getItem(`jellyfish-channel-notifications-muted:${channelId}`) === "true";
+  }
+
+  updateChannelNotificationsButton(channel) {
+    const muted = channel ? this.isChannelNotificationsMuted(channel.id) : false;
+    const action = muted ? "Unmute" : "Mute";
+    this.elements.channelNotificationsButton.textContent = muted ? "🔕" : "🔔";
+    this.elements.channelNotificationsButton.setAttribute("aria-pressed", String(muted));
+    this.elements.channelNotificationsButton.setAttribute("aria-label", `${action} browser alerts for #${channel?.name || "channel"}`);
+    this.elements.channelNotificationsButton.title = `${action} browser alerts for #${channel?.name || "channel"}`;
+    this.elements.channelNotificationsButton.disabled = !channel;
+  }
+
+  toggleChannelNotifications() {
+    const channel = this.channels.find((entry) => entry.id === this.currentChannelId);
+    if (!channel) return;
+    const muted = !this.isChannelNotificationsMuted(channel.id);
+    localStorage.setItem(`jellyfish-channel-notifications-muted:${channel.id}`, String(muted));
+    this.updateChannelNotificationsButton(channel);
+    this.showToast(muted ? `Muted browser alerts for #${channel.name}.` : `Browser alerts enabled for #${channel.name}.`);
   }
 
   getActiveVoiceRoomName() {
@@ -2118,7 +2205,11 @@ class ChatApp {
       this.elements.adminChannelRenameTarget.value = this.channels[0].id;
     }
     this.populateAdminChannelRenameForm();
-    const selected = this.channels.find((channel) => channel.id === selectedId)
+    const requestedChannelId = this.currentChannelId
+      ? null
+      : new URLSearchParams(window.location.search).get("channel");
+    const selected = this.channels.find((channel) => channel.id === requestedChannelId)
+      || this.channels.find((channel) => channel.id === selectedId)
       || this.channels.find((channel) => channel.name === "the-commons")
       || this.channels[0];
     if (!selected) throw new Error("No chat channels are available.");
@@ -2304,6 +2395,8 @@ class ChatApp {
       this.refreshMessageReactions().catch((error) => this.showToast(error.message, true));
       this.refreshMessageReplyPreviews().catch((error) => this.showToast(error.message, true));
       this.loadPinnedMessages().catch((error) => this.showToast(error.message, true));
+      await this.focusMessageFromLocation(requestId, this.currentChannelId)
+        .catch((error) => this.showToast(`Could not open the linked message: ${error.message}`, true));
     } catch (error) {
       if (requestId !== this.messageLoadId) return;
       this.elements.messages.innerHTML = "";
@@ -2320,6 +2413,38 @@ class ChatApp {
     button.textContent = "Load older messages";
     button.addEventListener("click", () => this.loadOlderMessages());
     this.elements.messages.prepend(button);
+  }
+
+  async focusMessageFromLocation(requestId, channelId) {
+    const prefix = "#message-";
+    if (!window.location.hash.startsWith(prefix)) return;
+    const messageId = window.location.hash.slice(prefix.length);
+    if (!messageId) return;
+    let target = this.elements.messages.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+    if (!target) {
+      const message = await this.chatService.getMessage(messageId);
+      if (requestId !== this.messageLoadId || channelId !== this.currentChannelId || message.channel_id !== channelId) return;
+      const before = new Date(new Date(message.created_at).getTime() + 1).toISOString();
+      const windowMessages = await this.chatService.getMessages(channelId, 50, before);
+      if (requestId !== this.messageLoadId || channelId !== this.currentChannelId) return;
+      if (!windowMessages.some((entry) => String(entry.id) === messageId)) {
+        throw new Error("The linked message is no longer available in this channel.");
+      }
+      this.clearMessages();
+      const orderedMessages = windowMessages.reverse();
+      this.hasOlderMessages = windowMessages.length === 50;
+      this.oldestLoadedMessageAt = orderedMessages[0]?.created_at || null;
+      if (this.hasOlderMessages) this.addLoadOlderButton();
+      orderedMessages.forEach((entry) => this.renderMessage(entry));
+      this.refreshMessageReactions().catch((error) => this.showToast(error.message, true));
+      this.refreshMessageReplyPreviews().catch((error) => this.showToast(error.message, true));
+      target = this.elements.messages.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+    }
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.classList.add("is-highlighted");
+      window.setTimeout(() => target.classList.remove("is-highlighted"), 1600);
+    }
   }
 
   async loadOlderMessages() {
@@ -2341,6 +2466,7 @@ class ChatApp {
       if (!this.hasOlderMessages) button?.remove();
       else if (button) button.disabled = false;
       this.elements.messages.scrollTop += this.elements.messages.scrollHeight - previousHeight;
+      await this.focusMessageFromLocation(this.messageLoadId, this.currentChannelId);
     } catch (error) {
       if (button) button.disabled = false;
       this.showToast(`Could not load older messages: ${error.message}`, true);
@@ -2364,16 +2490,24 @@ class ChatApp {
     const article = document.createElement("article");
     article.className = "message";
     article.dataset.messageId = String(message.id);
-    const avatar = document.createElement("div");
-    avatar.className = "avatar";
+    article.dataset.channelId = message.channel_id;
+    article.dataset.messageContent = message.content || this.getAttachmentCaption(message);
+    const avatar = document.createElement("button");
+    avatar.type = "button";
+    avatar.className = "avatar profile-trigger";
+    avatar.dataset.profileUserId = message.user_id;
+    avatar.setAttribute("aria-label", `View ${username}'s profile`);
     avatar.textContent = this.initials(username);
     this.setAvatar(avatar, message.profiles?.avatar_path);
     const content = document.createElement("div");
     content.className = "message-main";
     const meta = document.createElement("div");
     meta.className = "message-meta";
-    const name = document.createElement("span");
-    name.className = "message-name";
+    const name = document.createElement("button");
+    name.type = "button";
+    name.className = "message-name profile-trigger";
+    name.dataset.profileUserId = message.user_id;
+    name.setAttribute("aria-label", `View ${username}'s profile`);
     name.textContent = username;
     const time = document.createElement("time");
     time.className = "message-time";
@@ -2404,12 +2538,12 @@ class ChatApp {
     reactionList.className = "reaction-list";
     const reactionToggle = document.createElement("button");
     reactionToggle.type = "button";
-    reactionToggle.className = "reaction-picker-toggle";
+    reactionToggle.className = "message-toolbar-button reaction-picker-toggle";
     reactionToggle.dataset.reactionPickerToggle = "true";
-    reactionToggle.setAttribute("aria-label", "Add a reaction");
+    reactionToggle.setAttribute("aria-label", "React to message");
     reactionToggle.setAttribute("aria-expanded", "false");
-    reactionToggle.title = "Add a reaction";
-    reactionToggle.textContent = "☺";
+    reactionToggle.title = "React";
+    reactionToggle.textContent = "☺ React";
     const picker = document.createElement("div");
     picker.className = "emoji-picker";
     picker.id = `reaction-picker-${message.id}`;
@@ -2426,39 +2560,55 @@ class ChatApp {
       option.textContent = emoji;
       picker.append(option);
     }
-    reactions.append(reactionList, reactionToggle, picker);
+    reactions.append(reactionList, picker);
     const replyPreview = document.createElement("div");
     replyPreview.className = "reply-preview";
-    const actions = document.createElement("div");
-    actions.className = "message-actions";
+    const toolbar = document.createElement("div");
+    toolbar.className = "message-toolbar";
+    toolbar.append(reactionToggle);
     const reply = document.createElement("button");
     reply.type = "button";
-    reply.className = "message-action";
+    reply.className = "message-toolbar-button";
     reply.dataset.messageAction = "reply";
     reply.textContent = "Reply";
-    actions.append(reply);
+    toolbar.append(reply);
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "message-toolbar-button";
+    copy.dataset.messageAction = "copy";
+    copy.textContent = "Copy";
+    toolbar.append(copy);
     if (this.currentUserRole === "admin" || this.currentUserRole === "moderator") {
       const pin = document.createElement("button");
       pin.type = "button";
-      pin.className = "message-action";
+      pin.className = "message-toolbar-button";
       pin.dataset.messageAction = "pin";
       pin.textContent = message.is_pinned ? "Unpin" : "Pin";
-      actions.append(pin);
+      toolbar.append(pin);
     }
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "message-toolbar-button message-more-toggle";
+    more.dataset.messageAction = "more";
+    more.setAttribute("aria-label", "More message options");
+    more.setAttribute("aria-haspopup", "menu");
+    more.setAttribute("aria-expanded", "false");
+    more.textContent = "•••";
+    const moreMenu = document.createElement("div");
+    moreMenu.className = "message-more-menu";
+    moreMenu.setAttribute("role", "menu");
+    moreMenu.hidden = true;
+    const copyLink = document.createElement("button");
+    copyLink.type = "button";
+    copyLink.className = "message-more-item";
+    copyLink.dataset.messageAction = "copy-link";
+    copyLink.setAttribute("role", "menuitem");
+    copyLink.textContent = "Copy message link";
+    moreMenu.append(copyLink);
+    toolbar.append(more, moreMenu);
     article.addEventListener("click", (event) => this.handleMessageAction(event));
-    article.addEventListener("pointerenter", (event) => {
-      if (event.pointerType === "mouse" || event.pointerType === "pen") {
-        picker.hidden = false;
-        reactionToggle.setAttribute("aria-expanded", "true");
-      }
-    });
-    article.addEventListener("pointerleave", () => {
-      if (article.contains(document.activeElement)) return;
-      picker.hidden = true;
-      reactionToggle.setAttribute("aria-expanded", "false");
-    });
-    content.append(reactions, replyPreview, actions);
-    article.append(avatar, content);
+    content.append(reactions, replyPreview);
+    article.append(avatar, content, toolbar);
     if (prepend) {
       const oldestArticle = this.elements.messages.querySelector("article[data-message-id]");
       if (oldestArticle) oldestArticle.before(article);
@@ -2651,7 +2801,11 @@ class ChatApp {
       preview.replaceChildren();
       for (const reply of childReplies.slice(0, 2).reverse()) {
         const line = document.createElement("p");
-        const author = document.createElement("strong");
+        const author = document.createElement("button");
+        author.type = "button";
+        author.className = "profile-name profile-trigger";
+        author.dataset.profileUserId = reply.user_id;
+        author.setAttribute("aria-label", `View ${reply.profiles?.username || "Member"}'s profile`);
         author.textContent = reply.profiles?.username || "Member";
         const text = document.createElement("span");
         text.textContent = reply.content || "Shared a file";
@@ -2659,6 +2813,13 @@ class ChatApp {
         preview.append(line);
       }
     }
+  }
+
+  async copyToClipboard(text) {
+    if (!window.isSecureContext || !navigator.clipboard?.writeText) {
+      throw new Error("Clipboard access requires a secure page and browser support.");
+    }
+    await navigator.clipboard.writeText(text);
   }
 
   async handleMessageAction(event) {
@@ -2669,7 +2830,26 @@ class ChatApp {
     const messageId = article?.dataset.messageId;
     if (!messageId) return;
     try {
-      if (button.dataset.messageAction === "reply") {
+      if (button.dataset.messageAction === "more") {
+        const menu = article.querySelector(".message-more-menu");
+        const shouldOpen = menu.hidden;
+        this.elements.messages.querySelectorAll(".message-more-menu").forEach((entry) => { entry.hidden = true; });
+        this.elements.messages.querySelectorAll(".message-more-toggle").forEach((entry) => entry.setAttribute("aria-expanded", "false"));
+        menu.hidden = !shouldOpen;
+        button.setAttribute("aria-expanded", String(shouldOpen));
+      } else if (button.dataset.messageAction === "copy") {
+        if (!article.dataset.messageContent) throw new Error("This message has no text to copy.");
+        await this.copyToClipboard(article.dataset.messageContent);
+        this.showToast("Message text copied.");
+      } else if (button.dataset.messageAction === "copy-link") {
+        const url = new URL(window.location.href);
+        url.searchParams.set("channel", article.dataset.channelId);
+        url.hash = `message-${messageId}`;
+        await this.copyToClipboard(url.toString());
+        article.querySelector(".message-more-menu").hidden = true;
+        article.querySelector(".message-more-toggle").setAttribute("aria-expanded", "false");
+        this.showToast("Message link copied.");
+      } else if (button.dataset.messageAction === "reply") {
         await this.openThread(messageId);
       } else if (button.dataset.messageAction === "pin") {
         await this.chatService.setPinned(messageId, button.textContent === "Pin");
@@ -2688,6 +2868,90 @@ class ChatApp {
     } catch (error) {
       this.showToast(error.message, true);
     }
+  }
+
+  async handleChannelSearch(event) {
+    event.preventDefault();
+    const keyword = this.elements.channelSearchInput.value.trim();
+    if (!keyword || !this.currentChannelId) return;
+    const submit = this.elements.channelSearchForm.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    this.elements.channelSearchResults.replaceChildren();
+    const loading = document.createElement("p");
+    loading.className = "channel-search-empty";
+    loading.textContent = "Searching this channel…";
+    this.elements.channelSearchResults.append(loading);
+    try {
+      const results = await this.chatService.searchChannelMessages(this.currentChannelId, keyword);
+      this.renderChannelSearchResults(results);
+    } catch (error) {
+      this.elements.channelSearchResults.replaceChildren();
+      this.showToast(`Could not search this channel: ${error.message}`, true);
+    } finally {
+      submit.disabled = false;
+    }
+  }
+
+  renderChannelSearchResults(results) {
+    this.elements.channelSearchResults.replaceChildren();
+    if (!results.length) {
+      const empty = document.createElement("p");
+      empty.className = "channel-search-empty";
+      empty.textContent = "No messages found in this channel.";
+      this.elements.channelSearchResults.append(empty);
+      return;
+    }
+    for (const result of results) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "channel-search-result";
+      button.dataset.searchMessageId = String(result.id);
+      button.dataset.searchChannelId = result.channel_id;
+      const meta = document.createElement("span");
+      meta.textContent = `${result.profiles?.username || "Member"} · ${this.formatDateTime(result.created_at)}`;
+      const content = document.createElement("p");
+      content.textContent = this.getAttachmentCaption(result);
+      button.append(meta, content);
+      this.elements.channelSearchResults.append(button);
+    }
+  }
+
+  async handleChannelSearchResult(event) {
+    if (!(event.target instanceof Element)) return;
+    const result = event.target.closest("button[data-search-message-id]");
+    if (!result) return;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("channel", result.dataset.searchChannelId);
+      url.hash = `message-${result.dataset.searchMessageId}`;
+      window.history.replaceState(window.history.state, "", url);
+      this.closeChannelSearch();
+      this.showView("chat");
+      this.elements.channelSelect.value = result.dataset.searchChannelId;
+      this.setCurrentChannel(result.dataset.searchChannelId);
+      await this.loadMessages();
+    } catch (error) {
+      this.showToast(`Could not open the search result: ${error.message}`, true);
+    }
+  }
+
+  openChannelSearch() {
+    if (!this.currentChannelId) {
+      this.showToast("Choose a channel before searching.", true);
+      return;
+    }
+    const channel = this.channels.find((entry) => entry.id === this.currentChannelId);
+    this.elements.channelSearchTitle.textContent = `Search #${channel?.name || "channel"}`;
+    this.elements.channelSearchInput.value = "";
+    this.elements.channelSearchResults.replaceChildren();
+    this.elements.channelSearchOverlay.hidden = false;
+    this.elements.channelSearchInput.focus();
+  }
+
+  closeChannelSearch() {
+    if (this.elements.channelSearchOverlay.hidden) return;
+    this.elements.channelSearchOverlay.hidden = true;
+    this.elements.channelSearchButton.focus();
   }
 
   async handleIncomingMessage(message) {
@@ -2785,7 +3049,11 @@ class ChatApp {
     for (const reply of replies) {
       const item = document.createElement("article");
       item.className = "thread-reply";
-      const author = document.createElement("strong");
+      const author = document.createElement("button");
+      author.type = "button";
+      author.className = "profile-name profile-trigger";
+      author.dataset.profileUserId = reply.user_id;
+      author.setAttribute("aria-label", `View ${reply.profiles?.username || "Member"}'s profile`);
       author.textContent = reply.profiles?.username || "Member";
       const body = document.createElement("p");
       this.appendMessageLinks(body, reply.content || "");
@@ -2832,6 +3100,7 @@ class ChatApp {
       ? presenceData
       : new Map(Array.from(presenceData || [], (userId) => [userId, { state: "online" }]));
     this.elements.memberCount.textContent = String(visibleProfiles.length);
+    this.elements.channelMemberCount.textContent = String(profiles.length);
     this.elements.membersList.replaceChildren();
     const targets = profiles.filter((profile) => profile.user_id !== this.currentUserId);
     for (const select of [this.elements.moderationTarget, this.elements.roleTarget]) {
@@ -2884,15 +3153,21 @@ class ChatApp {
       member.setAttribute("aria-label", `${profile.username}: ${isOnline ? "online" : isIdle ? "idle" : "offline"}`);
       const identity = document.createElement("div");
       identity.className = "member-identity";
-      const avatar = document.createElement("div");
-      avatar.className = "avatar";
+      const avatar = document.createElement("button");
+      avatar.type = "button";
+      avatar.className = "avatar profile-trigger";
+      avatar.dataset.profileUserId = profile.user_id;
+      avatar.setAttribute("aria-label", `View ${profile.username}'s profile`);
       avatar.textContent = this.initials(profile.username);
       this.setAvatar(avatar, profile.avatar_path);
       const dot = document.createElement("span");
       dot.className = `status-dot${isOnline ? " is-online" : isIdle ? " is-idle" : ""}`;
       dot.setAttribute("aria-hidden", "true");
-      const name = document.createElement("span");
-      name.className = "member-name";
+      const name = document.createElement("button");
+      name.type = "button";
+      name.className = "member-name profile-trigger";
+      name.dataset.profileUserId = profile.user_id;
+      name.setAttribute("aria-label", `View ${profile.username}'s profile`);
       name.textContent = profile.username;
       const memberCopy = document.createElement("div");
       memberCopy.className = "member-copy";
@@ -2957,6 +3232,75 @@ class ChatApp {
     }
   }
 
+  handleProfileTrigger(event) {
+    if (!(event.target instanceof Element)) return;
+    const trigger = event.target.closest("button[data-profile-user-id]");
+    if (trigger) this.openMemberProfile(trigger.dataset.profileUserId, trigger);
+  }
+
+  openMemberProfile(userId, trigger = null) {
+    const profile = this.profiles.find((entry) => entry.user_id === userId);
+    if (!profile) {
+      this.showToast("This member's profile is unavailable.", true);
+      return;
+    }
+    const statuses = this.chatService.getPresenceStatuses();
+    const presence = statuses instanceof Map
+      ? statuses.get(userId)
+      : statuses?.has(userId)
+        ? { state: "online" }
+        : null;
+    const activity = presence?.state === "online" ? "Online" : presence?.state === "idle" ? "Idle" : "Offline";
+    const permissions = {
+      admin: "Manage channels, accounts, roles, and workspace moderation.",
+      moderator: "Edit or delete channels, pin messages, and moderate members.",
+      user: "Chat, join voice, and send private messages.",
+    }[profile.role] || "Workspace member.";
+    this.profileReturnFocus = trigger;
+    this.elements.memberProfileAvatar.textContent = this.initials(profile.username);
+    this.setAvatar(this.elements.memberProfileAvatar, profile.avatar_path);
+    this.elements.memberProfileName.textContent = profile.username;
+    this.elements.memberProfileStatus.textContent = profile.custom_status
+      ? `${activity} · ${profile.custom_status}`
+      : activity;
+    this.elements.memberProfileRole.textContent = profile.role === "user" ? "Member" : profile.role;
+    this.elements.memberProfileBio.textContent = profile.bio || "No bio added.";
+    this.elements.memberProfileJoined.textContent = profile.created_at
+      ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(profile.created_at))
+      : "Unknown";
+    this.elements.memberProfilePermissions.textContent = permissions;
+    this.elements.memberProfileMessage.dataset.profileUserId = userId;
+    this.elements.memberProfileMessage.hidden = userId === this.currentUserId;
+    this.elements.memberProfileMessage.disabled = this.socialState.blockedIds.has(userId);
+    this.elements.memberProfileOverlay.hidden = false;
+    this.elements.memberProfileClose.focus();
+  }
+
+  closeMemberProfile() {
+    if (this.elements.memberProfileOverlay.hidden) return;
+    this.elements.memberProfileOverlay.hidden = true;
+    if (this.profileReturnFocus?.isConnected) this.profileReturnFocus.focus();
+    this.profileReturnFocus = null;
+  }
+
+  async messageFromMemberProfile() {
+    const targetUserId = this.elements.memberProfileMessage.dataset.profileUserId;
+    if (!targetUserId) return;
+    this.closeMemberProfile();
+    try {
+      await this.startDirectConversation(targetUserId);
+    } catch (error) {
+      this.showToast(error.message, true);
+    }
+  }
+
+  async startDirectConversation(targetUserId) {
+    const conversationId = await this.chatService.getOrCreateDirectConversation(targetUserId);
+    await this.openDirectConversation(conversationId, targetUserId);
+    this.showView("inbox");
+    await this.loadDirectConversations();
+  }
+
   updateTypingIndicator(usernames) {
     const indicator = this.elements.typingIndicator;
     if (usernames.length === 0) {
@@ -2971,16 +3315,18 @@ class ChatApp {
 
   async handleMemberAction(event) {
     if (!(event.target instanceof Element)) return;
+    const profileTrigger = event.target.closest("button[data-profile-user-id]");
+    if (profileTrigger) {
+      this.openMemberProfile(profileTrigger.dataset.profileUserId, profileTrigger);
+      return;
+    }
     const button = event.target.closest("button[data-member-action]");
     const member = button?.closest("[data-member-id]");
     const targetUserId = member?.dataset.memberId;
     if (!button || !targetUserId) return;
     try {
       if (button.dataset.memberAction === "dm") {
-        const conversationId = await this.chatService.getOrCreateDirectConversation(targetUserId);
-        await this.openDirectConversation(conversationId, targetUserId);
-        this.showView("inbox");
-        await this.loadDirectConversations();
+        await this.startDirectConversation(targetUserId);
       } else if (button.dataset.memberAction === "friend") {
         const adding = !this.socialState.friendIds.has(targetUserId);
         await this.chatService.setFriend(targetUserId, adding);
@@ -3166,7 +3512,11 @@ class ChatApp {
     item.dataset.directMessageId = String(message.id);
     const meta = document.createElement("div");
     meta.className = "direct-message-meta";
-    const author = document.createElement("strong");
+    const author = document.createElement("button");
+    author.type = "button";
+    author.className = "profile-name profile-trigger";
+    author.dataset.profileUserId = message.sender_id;
+    author.setAttribute("aria-label", `View ${message.profiles?.username || "Member"}'s profile`);
     author.textContent = message.profiles?.username || "Member";
     const time = document.createElement("time");
     time.dateTime = message.created_at;
@@ -3232,6 +3582,8 @@ class ChatApp {
         && "Notification" in window
         && Notification.permission === "granted") {
         for (const item of newItems) {
+          const messageChannelId = item.messages?.channel_id;
+          if (messageChannelId && this.isChannelNotificationsMuted(messageChannelId)) continue;
           new Notification(item.profiles?.username || "JellyFish", {
             body: `${item.kind === "reply" ? "Replied to your message" : "Mentioned you"}: ${item.content || ""}`,
           });
