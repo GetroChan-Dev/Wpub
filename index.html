@@ -9,11 +9,21 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=20270102">
-    <script type="module" src="./app.js?v=20270102"></script>
+    <link rel="stylesheet" href="./styles.css?v=20270103">
+    <script type="module" src="./app.js?v=20270103"></script>
   </head>
   <body>
     <main class="app-shell">
+      <section class="notification-permission-banner" id="notification-permission-banner" role="status" aria-labelledby="notification-permission-title" hidden>
+        <div class="notification-permission-copy">
+          <strong id="notification-permission-title">Stay in the loop</strong>
+          <p>Enable browser alerts for mentions and replies. Your browser will remember your permission.</p>
+        </div>
+        <div class="notification-permission-actions">
+          <button class="primary-button" id="enable-browser-notifications" type="button">Enable alerts</button>
+          <button class="secondary-button" id="dismiss-notification-permission" type="button">Not now</button>
+        </div>
+      </section>
       <aside class="app-sidebar" aria-label="Main navigation">
         <div class="sidebar-brand" aria-label="JellyFish workspace">
           <img class="brand-mark" src="./jellyfish-mark.svg" alt="">
@@ -29,9 +39,6 @@
           </button>
           <button class="nav-item" type="button" data-view-target="members" aria-label="Members">
             <span class="nav-icon" aria-hidden="true">◎</span><span class="nav-label">Members</span>
-          </button>
-          <button class="nav-item" type="button" data-view-target="search" aria-label="Search messages">
-            <span class="nav-icon" aria-hidden="true">⌕</span><span class="nav-label">Search</span>
           </button>
           <button class="nav-item" type="button" data-view-target="inbox" aria-label="Direct messages">
             <span class="nav-icon" aria-hidden="true">✉</span><span class="nav-label">Inbox</span>
@@ -203,42 +210,6 @@
             </div>
           </section>
 
-          <section class="workspace-view page-view" id="search-view" aria-labelledby="search-title" hidden>
-            <div class="page-container">
-              <div class="page-heading">
-                <p class="eyebrow">Find a conversation</p>
-                <h1 id="search-title">Message search</h1>
-                <p>Search public channels by keyword, username, channel, or date.</p>
-              </div>
-              <section class="tool-card">
-                <form class="form-grid search-form" id="message-search-form">
-                  <label class="form-field">
-                    <span>Keyword</span>
-                    <input id="search-keyword" type="search" maxlength="100" placeholder="Search message text">
-                  </label>
-                  <label class="form-field">
-                    <span>Username</span>
-                    <input id="search-username" type="search" maxlength="40" placeholder="Search by member">
-                  </label>
-                  <label class="form-field">
-                    <span>Channel</span>
-                    <select id="search-channel"><option value="">All channels</option></select>
-                  </label>
-                  <label class="form-field">
-                    <span>After</span>
-                    <input id="search-after" type="date">
-                  </label>
-                  <label class="form-field">
-                    <span>Before</span>
-                    <input id="search-before" type="date">
-                  </label>
-                  <button class="primary-button" type="submit">Search messages</button>
-                </form>
-                <div class="search-results" id="search-results" aria-live="polite"></div>
-              </section>
-            </div>
-          </section>
-
           <section class="workspace-view page-view" id="inbox-view" aria-labelledby="inbox-title" hidden>
             <div class="page-container">
               <div class="page-heading">
@@ -288,7 +259,10 @@
                 <p>Mentions and replies to your messages appear here.</p>
               </div>
               <div class="notification-settings">
-                <label class="notification-preference"><input id="desktop-notifications" type="checkbox"> Enable browser desktop notifications</label>
+                <div>
+                  <p id="notification-preference-status">Browser alerts are off.</p>
+                  <button class="secondary-button" id="notification-preference-button" type="button">Enable browser alerts</button>
+                </div>
                 <button class="secondary-button" id="mark-notifications-read" type="button">Mark all read</button>
               </div>
               <section class="notification-list content-card" id="notification-list" aria-live="polite"></section>

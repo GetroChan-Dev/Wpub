@@ -506,13 +506,8 @@ button, .primary-button, .secondary-button, .danger-button { transition: backgro
 .profile-bio-field { grid-column: 1 / -1; }
 .form-field textarea, .thread-form textarea { width: 100%; min-height: 40px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 6px; outline: 0; background: #0b111c; color: var(--text); font-size: 12px; resize: vertical; }
 .form-field textarea:focus, .thread-form textarea:focus { border-color: #4c8bd8; }
-.search-form { align-items: end; }
-.search-results { display: grid; gap: 8px; }
-.search-result { display: grid; gap: 5px; padding: 12px; border: 1px solid var(--border); border-radius: 7px; background: #111a29; color: var(--text); cursor: pointer; text-align: left; }
-.search-result:hover, .conversation-item:hover, .notification-item:hover { border-color: #42658f; background: var(--surface-hover); }
-.search-result-meta { color: var(--muted); font-size: 10px; }
-.search-result-content { color: #d0def2; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.search-empty, .conversation-empty, .notification-empty, .thread-empty { margin: 0; padding: 12px 0; color: var(--muted); font-size: 12px; }
+.conversation-item:hover, .notification-item:hover { border-color: #42658f; background: var(--surface-hover); }
+.conversation-empty, .notification-empty, .thread-empty { margin: 0; padding: 12px 0; color: var(--muted); font-size: 12px; }
 .inbox-layout { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 14px; align-items: stretch; }
 .inbox-contacts { min-width: 0; }
 .inbox-subheading { margin: 22px 0 9px; font-size: 12px; }
@@ -533,14 +528,37 @@ button, .primary-button, .secondary-button, .danger-button { transition: backgro
 .direct-message-composer { padding: 10px 0 0; }
 .direct-message-composer .composer-box { min-height: 52px; }
 .notification-settings { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.notification-preference { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; }
-.notification-preference input { accent-color: var(--accent); }
+.notification-settings > div { display: grid; justify-items: start; gap: 8px; }
+.notification-settings p { margin: 0; color: var(--muted); font-size: 11px; }
+.notification-settings > div button { min-height: 34px; padding: 0 10px; font-size: 10px; }
 .notification-list { display: grid; gap: 7px; }
 .notification-item { display: grid; gap: 5px; padding: 12px; border: 1px solid var(--border); border-radius: 7px; background: #111a29; color: var(--text); cursor: pointer; text-align: left; }
 .notification-item.is-unread { border-left: 3px solid var(--accent); }
 .notification-item strong { font-size: 11px; }
 .notification-item span { color: #cbd7e9; font-size: 11px; overflow-wrap: anywhere; }
 .notification-item time { color: var(--muted); font-size: 9px; }
+.notification-permission-banner {
+  position: fixed;
+  z-index: 30;
+  top: 14px;
+  left: 50%;
+  display: flex;
+  width: min(560px, calc(100vw - 28px));
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 15px 17px;
+  transform: translateX(-50%);
+  border: 1px solid #35557d;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #17263c, #101725 68%);
+  box-shadow: 0 16px 42px #0009;
+}
+.notification-permission-copy { min-width: 0; }
+.notification-permission-copy strong { font-family: "Manrope", sans-serif; font-size: 13px; }
+.notification-permission-copy p { margin: 4px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.notification-permission-actions { display: flex; flex: 0 0 auto; gap: 7px; }
+.notification-permission-actions button { min-height: 34px; padding: 0 10px; font-size: 10px; }
 .thread-card { display: flex; width: min(100%, 600px); max-height: min(80vh, 760px); flex-direction: column; }
 .thread-heading { align-items: flex-start; }
 .thread-heading > div { min-width: 0; }
@@ -564,6 +582,8 @@ button, .primary-button, .secondary-button, .danger-button { transition: backgro
   .message-actions { opacity: 1; }
   .reaction-picker-toggle { opacity: 1; }
   .notification-settings { align-items: flex-start; flex-direction: column; }
+  .notification-permission-banner { align-items: stretch; flex-direction: column; gap: 12px; }
+  .notification-permission-actions { justify-content: flex-end; }
   .thread-card { padding: 22px 18px; }
   .voice-room-options { align-items: flex-start; flex-direction: column; gap: 5px; }
   .voice-capacity { padding-bottom: 0; }

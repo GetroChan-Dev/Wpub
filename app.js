@@ -570,29 +570,6 @@ class ChatService {
     if (error) throw error;
   }
 
-  async searchMessages({ keyword, username, channelId, after, before }) {
-    let userIds = null;
-    if (username) {
-      const profileResult = await this.client.from("profiles").select("user_id")
-        .ilike("username", `%${username}%`).limit(100);
-      if (profileResult.error) throw profileResult.error;
-      userIds = profileResult.data.map((profile) => profile.user_id);
-      if (userIds.length === 0) return [];
-    }
-
-    let query = this.client.from("messages")
-      .select("id, content, created_at, user_id, channel_id, parent_message_id, attachment_path, attachment_name, profiles!messages_user_id_fkey(username), channels!messages_channel_id_fkey(name)")
-      .order("created_at", { ascending: false }).limit(100);
-    if (keyword) query = query.ilike("content", `%${keyword}%`);
-    if (channelId) query = query.eq("channel_id", channelId);
-    if (userIds) query = query.in("user_id", userIds);
-    if (after) query = query.gte("created_at", new Date(`${after}T00:00:00`).toISOString());
-    if (before) query = query.lt("created_at", new Date(new Date(`${before}T00:00:00`).getTime() + 86400000).toISOString());
-    const { data, error } = await query;
-    if (error) throw error;
-    return data;
-  }
-
   async createChannel(name, description) {
     const { data, error } = await this.client.rpc("admin_create_channel", {
       p_name: name,
@@ -1168,13 +1145,6 @@ class ChatApp {
       profileBio: document.querySelector("#profile-bio"),
       profileStatus: document.querySelector("#profile-status"),
       profileAvatarInput: document.querySelector("#profile-avatar-input"),
-      messageSearchForm: document.querySelector("#message-search-form"),
-      searchKeyword: document.querySelector("#search-keyword"),
-      searchUsername: document.querySelector("#search-username"),
-      searchChannel: document.querySelector("#search-channel"),
-      searchAfter: document.querySelector("#search-after"),
-      searchBefore: document.querySelector("#search-before"),
-      searchResults: document.querySelector("#search-results"),
       directMessageTarget: document.querySelector("#direct-message-target"),
       startDirectMessage: document.querySelector("#start-direct-message"),
       conversationList: document.querySelector("#conversation-list"),
@@ -1191,7 +1161,11 @@ class ChatApp {
       clearDirectAttachment: document.querySelector("#clear-direct-attachment"),
       notificationCount: document.querySelector("#notification-count"),
       notificationList: document.querySelector("#notification-list"),
-      desktopNotifications: document.querySelector("#desktop-notifications"),
+      notificationPermissionBanner: document.querySelector("#notification-permission-banner"),
+      enableBrowserNotifications: document.querySelector("#enable-browser-notifications"),
+      dismissNotificationPermission: document.querySelector("#dismiss-notification-permission"),
+      notificationPreferenceStatus: document.querySelector("#notification-preference-status"),
+      notificationPreferenceButton: document.querySelector("#notification-preference-button"),
       markNotificationsRead: document.querySelector("#mark-notifications-read"),
       threadOverlay: document.querySelector("#thread-overlay"),
       threadTitle: document.querySelector("#thread-title"),
@@ -1331,7 +1305,6 @@ class ChatApp {
     this.elements.clearAttachmentButton.addEventListener("click", () => this.clearSelectedAttachment("channel"));
     this.elements.membersList.addEventListener("click", (event) => this.handleMemberAction(event));
     this.elements.conversationList.addEventListener("click", (event) => this.handleConversationAction(event));
-    this.elements.searchResults.addEventListener("click", (event) => this.handleSearchResultAction(event));
     this.elements.pinnedMessages.addEventListener("click", (event) => this.handlePinnedMessageAction(event));
     this.elements.notificationList.addEventListener("click", (event) => this.handleNotificationAction(event));
     this.elements.profileForm.addEventListener("submit", (event) => this.handleProfileUpdate(event));
@@ -1339,17 +1312,20 @@ class ChatApp {
       const file = this.elements.profileAvatarInput.files[0];
       if (file) this.showToast(`Selected avatar: ${file.name}`);
     });
-    this.elements.messageSearchForm.addEventListener("submit", (event) => this.handleMessageSearch(event));
     this.elements.startDirectMessage.addEventListener("click", () => this.startDirectMessage());
     this.elements.directMessageForm.addEventListener("submit", (event) => this.handleDirectMessageSubmit(event));
     this.elements.directAttachmentButton.addEventListener("click", () => this.elements.directAttachmentInput.click());
     this.elements.directAttachmentInput.addEventListener("change", () => this.selectAttachment("direct"));
     this.elements.clearDirectAttachment.addEventListener("click", () => this.clearSelectedAttachment("direct"));
     this.elements.markNotificationsRead.addEventListener("click", () => this.markAllNotificationsRead());
-    this.elements.desktopNotifications.checked = localStorage.getItem("gather-desktop-notifications") === "true";
-    this.elements.desktopNotifications.addEventListener("change", () => {
-      this.setDesktopNotifications().catch((error) => this.showToast(error.message, true));
+    this.elements.enableBrowserNotifications.addEventListener("click", () => {
+      this.enableBrowserNotifications().catch((error) => this.showToast(error.message, true));
     });
+    this.elements.dismissNotificationPermission.addEventListener("click", () => this.dismissNotificationPermission());
+    this.elements.notificationPreferenceButton.addEventListener("click", () => {
+      this.toggleBrowserNotificationPreference().catch((error) => this.showToast(error.message, true));
+    });
+    this.updateNotificationPermissionBanner();
     this.elements.threadForm.addEventListener("submit", (event) => this.handleThreadSubmit(event));
     document.querySelector("#thread-close").addEventListener("click", () => {
       this.elements.threadOverlay.hidden = true;
@@ -2112,21 +2088,6 @@ class ChatApp {
       option.textContent = channel.name;
       this.elements.channelSelect.append(option);
     }
-    const selectedSearchChannel = this.elements.searchChannel.value;
-    this.elements.searchChannel.replaceChildren();
-    const allChannelsOption = document.createElement("option");
-    allChannelsOption.value = "";
-    allChannelsOption.textContent = "All channels";
-    this.elements.searchChannel.append(allChannelsOption);
-    for (const channel of this.channels) {
-      const option = document.createElement("option");
-      option.value = channel.id;
-      option.textContent = `#${channel.name}`;
-      this.elements.searchChannel.append(option);
-    }
-    if (this.channels.some((channel) => channel.id === selectedSearchChannel)) {
-      this.elements.searchChannel.value = selectedSearchChannel;
-    }
     const editSelectedId = this.elements.editChannelTarget.value;
     this.elements.editChannelTarget.replaceChildren();
     for (const channel of this.channels) {
@@ -2787,7 +2748,7 @@ class ChatApp {
       message.classList.add("is-highlighted");
       window.setTimeout(() => message.classList.remove("is-highlighted"), 1600);
     } else {
-      this.showToast("This pinned message is not in the latest 100 messages. Use search to find it.");
+      this.showToast("This pinned message is not in the latest 100 messages. Scroll back through the channel to find it.");
     }
   }
 
@@ -3108,83 +3069,6 @@ class ChatApp {
     }
   }
 
-  async handleMessageSearch(event) {
-    event.preventDefault();
-    const after = this.elements.searchAfter.value;
-    const before = this.elements.searchBefore.value;
-    if (after && before && after > before) {
-      this.showToast("The end date must be on or after the start date.", true);
-      return;
-    }
-    this.elements.searchResults.replaceChildren();
-    const loading = document.createElement("p");
-    loading.className = "search-empty";
-    loading.textContent = "Searching messages…";
-    this.elements.searchResults.append(loading);
-    try {
-      const results = await this.chatService.searchMessages({
-        keyword: this.elements.searchKeyword.value.trim(),
-        username: this.elements.searchUsername.value.trim(),
-        channelId: this.elements.searchChannel.value,
-        after,
-        before,
-      });
-      this.renderSearchResults(results);
-    } catch (error) {
-      this.elements.searchResults.replaceChildren();
-      this.showToast(`Could not search messages: ${error.message}`, true);
-    }
-  }
-
-  renderSearchResults(results) {
-    this.elements.searchResults.replaceChildren();
-    if (!results.length) {
-      const empty = document.createElement("p");
-      empty.className = "search-empty";
-      empty.textContent = "No messages found.";
-      this.elements.searchResults.append(empty);
-      return;
-    }
-    for (const result of results) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "search-result";
-      button.dataset.searchMessageId = String(result.id);
-      button.dataset.searchChannelId = result.channel_id;
-      const meta = document.createElement("span");
-      meta.className = "search-result-meta";
-      meta.textContent = `#${result.channels?.name || "channel"} · ${result.profiles?.username || "member"} · ${this.formatDateTime(result.created_at)}`;
-      const content = document.createElement("span");
-      content.className = "search-result-content";
-      content.textContent = this.getAttachmentCaption(result);
-      button.append(meta, content);
-      this.elements.searchResults.append(button);
-    }
-  }
-
-  async handleSearchResultAction(event) {
-    if (!(event.target instanceof Element)) return;
-    const result = event.target.closest("button[data-search-message-id]");
-    if (!result) return;
-    try {
-      this.showView("chat");
-      this.elements.channelSelect.value = result.dataset.searchChannelId;
-      this.setCurrentChannel(result.dataset.searchChannelId);
-      await this.loadMessages();
-      const messageElement = [...this.elements.messages.querySelectorAll("[data-message-id]")]
-        .find((entry) => entry.dataset.messageId === result.dataset.searchMessageId);
-      if (messageElement) {
-        messageElement.scrollIntoView({ behavior: "smooth", block: "center" });
-        messageElement.classList.add("is-highlighted");
-        window.setTimeout(() => messageElement.classList.remove("is-highlighted"), 1600);
-      } else {
-        this.showToast("That result is older than the latest 100 messages. The search result is still available in Search.");
-      }
-    } catch (error) {
-      this.showToast(error.message, true);
-    }
-  }
-
   async loadDirectConversations() {
     if (!this.currentUserId) return;
     const conversations = await this.chatService.getDirectConversations();
@@ -3427,23 +3311,73 @@ class ChatApp {
     }
   }
 
-  async setDesktopNotifications() {
-    if (this.elements.desktopNotifications.checked) {
-      if (!("Notification" in window)) {
-        this.elements.desktopNotifications.checked = false;
-        this.showToast("This browser does not support desktop notifications.", true);
-        return;
-      }
-      if (Notification.permission !== "granted") {
-        const permission = await Notification.requestPermission();
-        if (permission !== "granted") {
-          this.elements.desktopNotifications.checked = false;
-          this.showToast("Desktop notifications were not enabled.", true);
-          return;
-        }
-      }
+  updateNotificationPermissionBanner() {
+    const canUseNotifications = "Notification" in window && Notification.permission !== "denied";
+    const alreadyEnabled = localStorage.getItem("gather-desktop-notifications") === "true"
+      && "Notification" in window
+      && Notification.permission === "granted";
+    const dismissed = localStorage.getItem("jellyfish-notification-prompt-dismissed") === "true";
+    this.elements.notificationPermissionBanner.hidden = !canUseNotifications || alreadyEnabled || dismissed;
+    this.updateBrowserNotificationControls();
+  }
+
+  updateBrowserNotificationControls() {
+    const supported = "Notification" in window;
+    const enabled = supported
+      && Notification.permission === "granted"
+      && localStorage.getItem("gather-desktop-notifications") === "true";
+    const blocked = supported && Notification.permission === "denied";
+    this.elements.notificationPreferenceStatus.textContent = enabled
+      ? "Browser alerts are on."
+      : blocked
+        ? "Browser alerts are blocked. Change this site's permission in browser settings."
+        : supported
+          ? "Browser alerts are off."
+          : "This browser does not support desktop alerts.";
+    this.elements.notificationPreferenceButton.textContent = enabled
+      ? "Turn off browser alerts"
+      : blocked
+        ? "Blocked in browser settings"
+        : "Enable browser alerts";
+    this.elements.notificationPreferenceButton.disabled = !supported || blocked;
+  }
+
+  async enableBrowserNotifications() {
+    if (!("Notification" in window)) throw new Error("This browser does not support desktop notifications.");
+    if (!window.isSecureContext) throw new Error("Browser notifications require a secure page (HTTPS or localhost).");
+
+    const permission = Notification.permission === "default"
+      ? await Notification.requestPermission()
+      : Notification.permission;
+    localStorage.setItem("jellyfish-notification-prompt-dismissed", "true");
+    localStorage.setItem("gather-desktop-notifications", String(permission === "granted"));
+    this.updateNotificationPermissionBanner();
+    if (permission !== "granted") {
+      this.showToast("Browser alerts were not enabled. You can change this site's notification permission in browser settings.", true);
+      return;
     }
-    localStorage.setItem("gather-desktop-notifications", String(this.elements.desktopNotifications.checked));
+    this.showToast("Browser alerts enabled. Your browser will remember this permission.");
+  }
+
+  dismissNotificationPermission() {
+    localStorage.setItem("jellyfish-notification-prompt-dismissed", "true");
+    localStorage.setItem("gather-desktop-notifications", "false");
+    this.updateNotificationPermissionBanner();
+  }
+
+  async toggleBrowserNotificationPreference() {
+    const enabled = "Notification" in window
+      && Notification.permission === "granted"
+      && localStorage.getItem("gather-desktop-notifications") === "true";
+    if (enabled) {
+      localStorage.setItem("gather-desktop-notifications", "false");
+      localStorage.setItem("jellyfish-notification-prompt-dismissed", "true");
+      this.updateNotificationPermissionBanner();
+      this.showToast("Browser alerts turned off.");
+      return;
+    }
+    localStorage.removeItem("jellyfish-notification-prompt-dismissed");
+    await this.enableBrowserNotifications();
   }
 
   selectAttachment(scope) {
