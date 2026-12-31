@@ -17,9 +17,15 @@ create table if not exists public.channels (
   id uuid primary key default gen_random_uuid(),
   name text not null unique check (name ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
   description text not null default '' check (char_length(description) <= 160),
+  logo_path text,
   created_by uuid references auth.users (id) on delete set null,
   created_at timestamptz not null default now()
 );
+alter table public.channels add column if not exists logo_path text;
+alter table public.channels drop constraint if exists channels_logo_path_check;
+alter table public.channels
+  add constraint channels_logo_path_check
+  check (logo_path is null or logo_path ~ ('^' || id::text || '/[A-Za-z0-9._-]+$'));
 
 insert into public.channels (id, name, description)
 values ('00000000-0000-4000-8000-000000000001', 'the-commons', 'The shared group chat')
@@ -430,7 +436,13 @@ begin
 end;
 $$;
 
-create or replace function public.admin_update_channel(p_channel_id uuid, p_name text, p_description text)
+drop function if exists public.admin_update_channel(uuid, text, text);
+create or replace function public.admin_update_channel(
+  p_channel_id uuid,
+  p_name text,
+  p_description text,
+  p_logo_path text
+)
 returns void
 language plpgsql
 security definer
@@ -440,6 +452,7 @@ declare
   actor_role text := public.current_app_role();
   old_name text;
   old_description text;
+  old_logo_path text;
   clean_name text := lower(trim(coalesce(p_name, '')));
   clean_description text := trim(coalesce(p_description, ''));
 begin
@@ -452,16 +465,24 @@ begin
   if char_length(clean_description) > 160 then
     raise exception 'Channel descriptions must be 160 characters or fewer.';
   end if;
-  select name, description into old_name, old_description
+  select name, description, logo_path into old_name, old_description, old_logo_path
   from public.channels where id = p_channel_id for update;
   if old_name is null then raise exception 'Channel not found.'; end if;
-  update public.channels set name = clean_name, description = clean_description where id = p_channel_id;
-  if old_name <> clean_name or old_description <> clean_description then
+  if p_logo_path is not null and p_logo_path !~ ('^' || p_channel_id::text || '/[A-Za-z0-9._-]+$') then
+    raise exception 'Choose a valid picture for this channel.';
+  end if;
+  update public.channels
+  set name = clean_name, description = clean_description, logo_path = p_logo_path
+  where id = p_channel_id;
+  if old_name <> clean_name
+     or old_description <> clean_description
+     or old_logo_path is distinct from p_logo_path then
     insert into public.moderation_logs (actor_id, action, details)
     values (
       auth.uid(), 'channel_updated',
       jsonb_build_object('id', p_channel_id, 'from', old_name, 'to', clean_name,
-        'description_changed', old_description <> clean_description)
+        'description_changed', old_description <> clean_description,
+        'picture_changed', old_logo_path is distinct from p_logo_path)
     );
   end if;
 end;
@@ -1134,8 +1155,8 @@ revoke all on function public.set_voice_room_mute(text, uuid, boolean) from publ
 grant execute on function public.set_voice_room_mute(text, uuid, boolean) to authenticated;
 revoke all on function public.log_voice_disconnect(text, uuid) from public, anon;
 grant execute on function public.log_voice_disconnect(text, uuid) to authenticated;
-revoke all on function public.admin_update_channel(uuid, text, text) from public, anon;
-grant execute on function public.admin_update_channel(uuid, text, text) to authenticated;
+revoke all on function public.admin_update_channel(uuid, text, text, text) from public, anon;
+grant execute on function public.admin_update_channel(uuid, text, text, text) to authenticated;
 revoke all on function public.admin_delete_channel(uuid) from public, anon;
 grant execute on function public.admin_delete_channel(uuid) to authenticated;
 revoke all on function public.admin_create_channel(text, text) from public, anon;
@@ -1167,11 +1188,17 @@ on conflict (id) do update set file_size_limit = excluded.file_size_limit, allow
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('avatars', 'avatars', true, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
 on conflict (id) do update set file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('channel-avatars', 'channel-avatars', true, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update
+set public = true, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists "Authenticated users can read chat uploads" on storage.objects;
 drop policy if exists "Users can upload chat attachments" on storage.objects;
 drop policy if exists "Users can delete their chat uploads" on storage.objects;
 drop policy if exists "Users can upload their avatar" on storage.objects;
+drop policy if exists "Staff can upload channel pictures" on storage.objects;
+drop policy if exists "Staff can delete channel pictures" on storage.objects;
 create policy "Authenticated users can read chat uploads"
   on storage.objects for select to authenticated
   using (
@@ -1256,6 +1283,28 @@ drop policy if exists "Users can replace their avatar" on storage.objects;
 create policy "Users can replace their avatar"
   on storage.objects for delete to authenticated
   using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "Staff can upload channel pictures"
+  on storage.objects for insert to authenticated
+  with check (
+    bucket_id = 'channel-avatars'
+    and public.is_account_ready()
+    and not public.is_user_banned()
+    and public.current_app_role() in ('admin', 'moderator')
+    and (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and exists (
+      select 1 from public.channels c
+      where c.id::text = (storage.foldername(name))[1]
+    )
+  );
+create policy "Staff can delete channel pictures"
+  on storage.objects for delete to authenticated
+  using (
+    bucket_id = 'channel-avatars'
+    and public.is_account_ready()
+    and not public.is_user_banned()
+    and public.current_app_role() in ('admin', 'moderator')
+    and (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+  );
 
 do $$
 begin

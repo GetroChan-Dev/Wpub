@@ -118,7 +118,7 @@ class ChatService {
   async getChannels() {
     const { data, error } = await this.client
       .from("channels")
-      .select("id, name, description")
+      .select("id, name, description, logo_path")
       .order("name", { ascending: true });
     if (error) throw error;
     return data;
@@ -587,12 +587,38 @@ class ChatService {
     return data;
   }
 
-  async updateChannel(channelId, name, description) {
+  async updateChannel(channelId, name, description, logoPath) {
     const { error } = await this.client.rpc("admin_update_channel", {
       p_channel_id: channelId,
       p_name: name,
       p_description: description,
+      p_logo_path: logoPath,
     });
+    if (error) throw error;
+  }
+
+  async uploadChannelLogo(channelId, file) {
+    if (file.size > 5 * 1024 * 1024) throw new Error("Channel pictures must be 5 MB or smaller.");
+    const extensions = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+    const extension = extensions[file.type];
+    if (!extension) throw new Error("Choose a JPG, PNG, or WebP channel picture.");
+    const path = `${channelId}/${Date.now()}.${extension}`;
+    const { error } = await this.client.storage.from("channel-avatars").upload(path, file, {
+      contentType: file.type,
+      upsert: false,
+    });
+    if (error) throw error;
+    return path;
+  }
+
+  getChannelLogoUrl(path) {
+    if (!path) return null;
+    return this.client.storage.from("channel-avatars").getPublicUrl(path).data.publicUrl;
+  }
+
+  async removeChannelLogo(path) {
+    if (!path) return;
+    const { error } = await this.client.storage.from("channel-avatars").remove([path]);
     if (error) throw error;
   }
 
@@ -1040,6 +1066,7 @@ class ChatApp {
     this.auditPage = 1;
     this.auditReturnView = "admin";
     this.currentAvatarPath = null;
+    this.channelLogoPreviewUrl = null;
     this.socialState = { friendIds: new Set(), blockedIds: new Set() };
     this.currentThreadMessage = null;
     this.currentConversationId = null;
@@ -1114,6 +1141,8 @@ class ChatApp {
       clearAttachmentButton: document.querySelector("#clear-attachment-button"),
       channelSelect: document.querySelector("#channel-select"),
       channelDescription: document.querySelector("#channel-description"),
+      channelAvatarFallback: document.querySelector("#channel-avatar-fallback"),
+      channelAvatarImage: document.querySelector("#channel-avatar-image"),
       membersList: document.querySelector("#members-list"),
       memberCount: document.querySelector("#member-count"),
       profileForm: document.querySelector("#profile-form"),
@@ -1168,6 +1197,11 @@ class ChatApp {
       editChannelTarget: document.querySelector("#edit-channel-target"),
       editChannelName: document.querySelector("#edit-channel-name"),
       editChannelDescription: document.querySelector("#edit-channel-description"),
+      editChannelLogo: document.querySelector("#edit-channel-logo"),
+      editChannelLogoPreview: document.querySelector("#edit-channel-logo-preview"),
+      editChannelLogoPlaceholder: document.querySelector("#edit-channel-logo-placeholder"),
+      removeChannelLogo: document.querySelector("#remove-channel-logo"),
+      removeChannelLogoRow: document.querySelector("#remove-channel-logo-row"),
       deleteChannelButton: document.querySelector("#delete-channel-button"),
       createUserForm: document.querySelector("#create-user-form"),
       newUserName: document.querySelector("#new-user-name"),
@@ -1379,6 +1413,11 @@ class ChatApp {
     this.elements.createChannelForm.addEventListener("submit", (event) => this.handleCreateChannel(event));
     this.elements.editChannelForm.addEventListener("submit", (event) => this.handleChannelEdit(event));
     this.elements.editChannelTarget.addEventListener("change", () => this.populateChannelEditForm());
+    this.elements.editChannelLogo.addEventListener("change", () => this.handleChannelLogoChange());
+    this.elements.removeChannelLogo.addEventListener("change", () => {
+      if (this.elements.editChannelLogo.files?.length) this.elements.removeChannelLogo.checked = false;
+      this.updateChannelLogoPreview();
+    });
     this.elements.deleteChannelButton.addEventListener("click", () => this.handleChannelDelete());
     this.elements.createUserForm.addEventListener("submit", (event) => this.handleCreateUser(event));
     this.elements.messageInput.addEventListener("input", () => {
@@ -1698,6 +1737,24 @@ class ChatApp {
     this.chatService.setActiveChannel(channelId);
     const channel = this.channels.find((entry) => entry.id === channelId);
     this.elements.channelDescription.textContent = channel?.description || "Public channel";
+    if (channel?.logo_path) {
+      const logoUrl = this.chatService.getChannelLogoUrl(channel.logo_path);
+      this.elements.channelAvatarImage.onerror = () => {
+        if (this.elements.channelAvatarImage.getAttribute("src") !== logoUrl) return;
+        this.elements.channelAvatarImage.hidden = true;
+        this.elements.channelAvatarImage.removeAttribute("src");
+        this.elements.channelAvatarFallback.hidden = false;
+        this.showToast("Could not load the channel picture.", true);
+      };
+      this.elements.channelAvatarFallback.hidden = true;
+      this.elements.channelAvatarImage.hidden = false;
+      this.elements.channelAvatarImage.src = logoUrl;
+    } else {
+      this.elements.channelAvatarImage.onerror = null;
+      this.elements.channelAvatarImage.hidden = true;
+      this.elements.channelAvatarImage.removeAttribute("src");
+      this.elements.channelAvatarFallback.hidden = false;
+    }
     this.elements.voiceChannelName.textContent = channel?.name || "Select a channel";
     this.updateVoiceRoomHeading();
   }
@@ -3384,23 +3441,63 @@ class ChatApp {
   async handleChannelEdit(event) {
     event.preventDefault();
     const channelId = this.elements.editChannelTarget.value;
-    if (!channelId) {
+    const channel = this.channels.find((entry) => entry.id === channelId);
+    if (!channel) {
       this.showToast("Choose a channel first.", true);
       return;
     }
+    const previousLogoPath = channel.logo_path || null;
+    let logoPath = previousLogoPath;
+    let uploadedLogoPath = null;
+    const selectedFile = this.elements.editChannelLogo.files?.[0];
+    const submitButton = this.elements.editChannelForm.querySelector('button[type="submit"]');
+    submitButton.disabled = true;
     try {
-      await this.chatService.updateChannel(
-        channelId,
-        this.elements.editChannelName.value,
-        this.elements.editChannelDescription.value,
-      );
+      if (selectedFile) {
+        uploadedLogoPath = await this.chatService.uploadChannelLogo(channelId, selectedFile);
+        logoPath = uploadedLogoPath;
+      } else if (this.elements.removeChannelLogo.checked) {
+        logoPath = null;
+      }
+      try {
+        await this.chatService.updateChannel(
+          channelId,
+          this.elements.editChannelName.value,
+          this.elements.editChannelDescription.value,
+          logoPath,
+        );
+      } catch (error) {
+        if (uploadedLogoPath) {
+          try {
+            await this.chatService.removeChannelLogo(uploadedLogoPath);
+          } catch (cleanupError) {
+            throw new Error(`${error.message} The new channel picture could not be cleaned up: ${cleanupError.message}`);
+          }
+        }
+        throw error;
+      }
+      let cleanupWarning = "";
+      if (previousLogoPath && previousLogoPath !== logoPath) {
+        try {
+          await this.chatService.removeChannelLogo(previousLogoPath);
+        } catch (error) {
+          cleanupWarning = `Channel details were saved, but the previous picture could not be removed: ${error.message}`;
+        }
+      }
       const editChannelId = channelId;
-      await this.loadChannels(this.currentChannelId);
+      try {
+        await this.loadChannels(this.currentChannelId);
+      } catch (error) {
+        this.showToast(`Channel details were saved, but the channel list could not refresh: ${error.message}`, true);
+        return;
+      }
       this.elements.editChannelTarget.value = editChannelId;
       this.populateChannelEditForm();
-      this.showToast("Channel details updated.");
+      this.showToast(cleanupWarning || "Channel details and picture updated.", Boolean(cleanupWarning));
     } catch (error) {
       this.showToast(error.message, true);
+    } finally {
+      submitButton.disabled = false;
     }
   }
 
@@ -3408,6 +3505,68 @@ class ChatApp {
     const channel = this.channels.find((entry) => entry.id === this.elements.editChannelTarget.value);
     this.elements.editChannelName.value = channel?.name || "";
     this.elements.editChannelDescription.value = channel?.description || "";
+    this.elements.editChannelLogo.value = "";
+    this.elements.removeChannelLogo.checked = false;
+    this.elements.removeChannelLogoRow.hidden = !channel?.logo_path;
+    if (this.channelLogoPreviewUrl) URL.revokeObjectURL(this.channelLogoPreviewUrl);
+    this.channelLogoPreviewUrl = null;
+    this.updateChannelLogoPreview();
+  }
+
+  handleChannelLogoChange() {
+    const file = this.elements.editChannelLogo.files?.[0];
+    if (file && (file.size > 5 * 1024 * 1024 || !["image/jpeg", "image/png", "image/webp"].includes(file.type))) {
+      this.elements.editChannelLogo.value = "";
+      this.showToast("Choose a JPG, PNG, or WebP channel picture no larger than 5 MB.", true);
+    }
+    if (this.channelLogoPreviewUrl) URL.revokeObjectURL(this.channelLogoPreviewUrl);
+    this.channelLogoPreviewUrl = null;
+    const selectedFile = this.elements.editChannelLogo.files?.[0];
+    if (selectedFile) {
+      this.channelLogoPreviewUrl = URL.createObjectURL(selectedFile);
+      this.elements.removeChannelLogo.checked = false;
+    }
+    this.updateChannelLogoPreview();
+  }
+
+  updateChannelLogoPreview() {
+    const channel = this.channels.find((entry) => entry.id === this.elements.editChannelTarget.value);
+    const image = this.elements.editChannelLogoPreview;
+    const placeholder = this.elements.editChannelLogoPlaceholder;
+    const file = this.elements.editChannelLogo.files?.[0];
+    if (file && this.channelLogoPreviewUrl) {
+      image.onerror = null;
+      image.src = this.channelLogoPreviewUrl;
+      image.hidden = false;
+      placeholder.hidden = true;
+      return;
+    }
+    if (this.elements.removeChannelLogo.checked) {
+      image.onerror = null;
+      image.removeAttribute("src");
+      image.hidden = true;
+      placeholder.textContent = "Picture will be removed on save.";
+      placeholder.hidden = false;
+      return;
+    }
+    if (channel?.logo_path) {
+      const logoUrl = this.chatService.getChannelLogoUrl(channel.logo_path);
+      image.onerror = () => {
+        if (image.getAttribute("src") !== logoUrl) return;
+        image.hidden = true;
+        placeholder.textContent = "Could not load this channel picture.";
+        placeholder.hidden = false;
+      };
+      image.src = logoUrl;
+      image.hidden = false;
+      placeholder.hidden = true;
+      return;
+    }
+    image.onerror = null;
+    image.removeAttribute("src");
+    image.hidden = true;
+    placeholder.textContent = "No channel picture";
+    placeholder.hidden = false;
   }
 
   async handleChannelDelete() {
@@ -3417,20 +3576,30 @@ class ChatApp {
       this.showToast("Choose a channel first.", true);
       return;
     }
-    if (!window.confirm(`Delete #${channel.name} and permanently remove its messages and attachments? This cannot be undone.`)) return;
+    if (!window.confirm(`Delete #${channel.name} and permanently remove its messages, attachments, and picture? This cannot be undone.`)) return;
 
     this.elements.deleteChannelButton.disabled = true;
     try {
       const attachmentPaths = await this.chatService.deleteChannel(channelId);
+      const channelLogoPath = channel.logo_path;
       const fallbackChannel = this.channels.find((entry) => entry.id !== channelId);
       const nextChannelId = this.currentChannelId === channelId
         ? fallbackChannel?.id
         : this.currentChannelId;
       await this.loadChannels(nextChannelId);
+      const cleanupErrors = [];
       try {
         await this.chatService.removeChatAttachments(attachmentPaths);
       } catch (error) {
-        this.showToast(`Channel deleted, but its attachments could not all be removed: ${error.message}`, true);
+        cleanupErrors.push(`attachments: ${error.message}`);
+      }
+      try {
+        await this.chatService.removeChannelLogo(channelLogoPath);
+      } catch (error) {
+        cleanupErrors.push(`channel picture: ${error.message}`);
+      }
+      if (cleanupErrors.length) {
+        this.showToast(`Channel deleted, but some stored files could not be removed (${cleanupErrors.join("; ")}).`, true);
         return;
       }
       this.showToast(`Channel #${channel.name} deleted.`);
