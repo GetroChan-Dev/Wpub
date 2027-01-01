@@ -10,7 +10,12 @@ const corsHeaders = {
 function jsonResponse(body: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: {
+      ...corsHeaders,
+      "Cache-Control": "no-store",
+      "Pragma": "no-cache",
+      "Content-Type": "application/json",
+    },
   });
 }
 
@@ -136,6 +141,7 @@ Deno.serve(async (request) => {
         : mute ? "A moderator muted your account." : null,
     });
   } catch (error) {
-    return jsonResponse({ error: error instanceof Error ? error.message : "Could not create a voice token." }, 500);
+    console.error("Could not create a voice token.", error);
+    return jsonResponse({ error: "Could not create a voice token. Please try joining again." }, 500);
   }
 });

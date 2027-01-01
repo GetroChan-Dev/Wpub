@@ -698,16 +698,19 @@ class ChatService {
         const result = await response.json();
         if (result?.error) throw new Error(result.error);
         if (response.status === 404 || result?.code === "NOT_FOUND") {
-          throw new Error("The voice-token Edge Function is not deployed to this Supabase project. From the linked project folder, run `supabase functions deploy voice-token`.");
+          throw new Error("The automatic voice service is not deployed. Please contact your app administrator.");
         }
         if (typeof result?.message === "string") throw new Error(result.message);
       }
       if (error.name === "FunctionsFetchError") {
-        throw new Error(`Could not reach the voice-token Edge Function. SQL changes do not deploy Edge Functions. Deploy it to the project in supabase-config.js with \`supabase functions deploy voice-token\`. If it is already deployed, check the project URL and browser network access. ${error.message}`);
+        throw new Error(`Could not reach the automatic voice service. Check your connection and try again. ${error.message}`);
       }
       throw error;
     }
     if (data?.error) throw new Error(data.error);
+    const responseShape = data && typeof data === "object" && !Array.isArray(data)
+      ? Object.entries(data).map(([key, value]) => `${key}: ${typeof value}`).join(", ")
+      : `${data === null ? "null" : typeof data}${Array.isArray(data) ? " array" : ""}`;
     if (
       !data
       || typeof data.serverUrl !== "string"
@@ -715,7 +718,9 @@ class ChatService {
       || typeof data.canPublishAudio !== "boolean"
       || typeof data.canPublishVideo !== "boolean"
     ) {
-      throw new Error("The voice-token function returned an invalid response.");
+      throw new Error(
+        `The deployed voice-token response is incompatible. Expected serverUrl/token strings and canPublishAudio/canPublishVideo booleans; received ${responseShape || "an empty object"}.`,
+      );
     }
     return data;
   }
@@ -793,9 +798,9 @@ class VoiceService {
     let room = null;
 
     try {
-      const credentials = await this.chatService.getVoiceToken(channelId, voiceRoomId);
-      if (!isCurrentRequest() || !canContinue()) throw new Error("Voice join cancelled because your channel or session changed.");
       const { Room, RoomEvent, Track } = await import("https://esm.sh/livekit-client@2");
+      if (!isCurrentRequest() || !canContinue()) throw new Error("Voice join cancelled because your channel or session changed.");
+      const credentials = await this.chatService.getVoiceToken(channelId, voiceRoomId);
       if (!isCurrentRequest() || !canContinue()) throw new Error("Voice join cancelled because your channel or session changed.");
 
       room = new Room();
