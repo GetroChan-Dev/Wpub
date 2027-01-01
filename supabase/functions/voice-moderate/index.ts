@@ -7,8 +7,13 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const voiceRoomIds = ["general", "gaming", "music"];
-const voiceRoomNamePattern = /^gather-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}-(general|gaming|music)$/i;
+const voiceRoomIdPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const voiceRoomNamePattern = /^gather-([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})-([a-z0-9][a-z0-9_-]{0,63})$/i;
+type VoiceRoomSettings = {
+  can_publish_audio: boolean;
+  can_publish_video: boolean;
+  can_publish_screen: boolean;
+};
 
 function jsonResponse(body: Record<string, unknown>, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -58,7 +63,7 @@ Deno.serve(async (request) => {
   if (!roomAction && !accountAction) {
     return jsonResponse({ error: "Choose a valid voice moderation action." }, 400);
   }
-  if (roomAction && (!uuidPattern.test(channelId) || !voiceRoomIds.includes(voiceRoomId))) {
+  if (roomAction && (!uuidPattern.test(channelId) || !voiceRoomIdPattern.test(voiceRoomId))) {
     return jsonResponse({ error: "Choose a valid channel and voice room." }, 400);
   }
 
@@ -87,11 +92,16 @@ Deno.serve(async (request) => {
     if (!targetResult.data) {
       return jsonResponse({ error: "Participant profile not found." }, 404);
     }
+    let selectedRoomSettings: VoiceRoomSettings | null = null;
     if (roomAction) {
-      const { data: channel, error: channelError } = await caller.from("channels")
-        .select("id").eq("id", channelId).maybeSingle();
-      if (channelError) return jsonResponse({ error: "Could not verify the selected chat channel." }, 500);
-      if (!channel) return jsonResponse({ error: "The selected chat channel is unavailable." }, 404);
+      const { data: room, error: roomError } = await caller.from("voice_rooms")
+        .select("channel_id, room_id, can_publish_audio, can_publish_video, can_publish_screen")
+        .eq("channel_id", channelId)
+        .eq("room_id", voiceRoomId)
+        .maybeSingle();
+      if (roomError) return jsonResponse({ error: "Could not verify the selected voice room." }, 500);
+      if (!room) return jsonResponse({ error: "The selected voice room is unavailable." }, 404);
+      selectedRoomSettings = room;
     }
     if (
       targetResult.data.role === "admin"
@@ -136,19 +146,32 @@ Deno.serve(async (request) => {
             continue;
           }
 
-          const { data: roomMute, error: roomMuteError } = await caller.from("voice_room_mutes")
-            .select("user_id")
-            .eq("room_name", room.name)
-            .eq("user_id", targetUserId)
-            .maybeSingle();
-          if (roomMuteError) throw new Error(`Could not verify room mute status: ${roomMuteError.message}`);
-          const canPublishAudio = !mute && !roomMute;
+          const roomNameMatch = voiceRoomNamePattern.exec(room.name);
+          if (!roomNameMatch) continue;
+          const [settingsResult, roomMuteResult] = await Promise.all([
+            caller.from("voice_rooms")
+              .select("can_publish_audio, can_publish_video, can_publish_screen")
+              .eq("channel_id", roomNameMatch[1])
+              .eq("room_id", roomNameMatch[2])
+              .maybeSingle(),
+            caller.from("voice_room_mutes")
+              .select("user_id")
+              .eq("room_name", room.name)
+              .eq("user_id", targetUserId)
+              .maybeSingle(),
+          ]);
+          if (settingsResult.error) throw new Error(`Could not verify room publishing permissions: ${settingsResult.error.message}`);
+          if (!settingsResult.data) continue;
+          if (roomMuteResult.error) throw new Error(`Could not verify room mute status: ${roomMuteResult.error.message}`);
+          const roomSettings = settingsResult.data;
+          const canPublishAudio = roomSettings.can_publish_audio && !mute && !roomMuteResult.data;
           await roomService.updateParticipant(room.name, targetUserId, {
             permission: {
               canPublish: true,
               canPublishSources: [
                 ...(canPublishAudio ? [TrackSource.MICROPHONE] : []),
-                TrackSource.CAMERA,
+                ...(roomSettings.can_publish_video ? [TrackSource.CAMERA] : []),
+                ...(roomSettings.can_publish_screen ? [TrackSource.SCREEN_SHARE] : []),
               ],
               canSubscribe: true,
               canPublishData: false,
@@ -215,14 +238,15 @@ Deno.serve(async (request) => {
       }
       accountMuted = Boolean(accountMute);
     }
-    const canPublishAudio = !muted && !accountMuted;
+    const canPublishAudio = selectedRoomSettings?.can_publish_audio === true && !muted && !accountMuted;
     try {
       await roomService.updateParticipant(roomName, targetUserId, {
         permission: {
           canPublish: true,
           canPublishSources: [
             ...(canPublishAudio ? [TrackSource.MICROPHONE] : []),
-            TrackSource.CAMERA,
+            ...(selectedRoomSettings?.can_publish_video ? [TrackSource.CAMERA] : []),
+            ...(selectedRoomSettings?.can_publish_screen ? [TrackSource.SCREEN_SHARE] : []),
           ],
           canSubscribe: true,
           canPublishData: false,

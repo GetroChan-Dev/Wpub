@@ -1,5 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { AccessToken, TrackSource } from "npm:livekit-server-sdk@2";
+import { AccessToken, RoomServiceClient, TrackSource } from "npm:livekit-server-sdk@2";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -52,10 +52,11 @@ Deno.serve(async (request) => {
   }
   const channelId = typeof body.channelId === "string" ? body.channelId : "";
   const voiceRoomId = typeof body.voiceRoomId === "string" ? body.voiceRoomId : "";
+  const isRenewal = body.renewal === true;
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(channelId)) {
     return jsonResponse({ error: "Choose a valid chat channel." }, 400);
   }
-  if (!["general", "gaming", "music"].includes(voiceRoomId)) {
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(voiceRoomId)) {
     return jsonResponse({ error: "Choose a valid voice room." }, 400);
   }
 
@@ -79,7 +80,7 @@ Deno.serve(async (request) => {
 
     const { data: profile, error: profileError } = await caller
       .from("profiles")
-      .select("user_id")
+      .select("user_id, role")
       .eq("user_id", userData.user.id)
       .maybeSingle();
     if (profileError || !profile) {
@@ -95,6 +96,20 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "This voice channel is not available to your account." }, 403);
     }
 
+    const { data: room, error: roomError } = await caller
+      .from("voice_rooms")
+      .select("channel_id, room_id, visibility, is_locked, participant_limit, can_publish_audio, can_publish_video, can_publish_screen")
+      .eq("channel_id", channelId)
+      .eq("room_id", voiceRoomId)
+      .maybeSingle();
+    if (roomError || !room) {
+      return jsonResponse({ error: "This voice room is private or unavailable to your account." }, 403);
+    }
+
+    const isStaff = ["admin", "moderator"].includes(profile.role);
+    if (room.is_locked && !isStaff && !isRenewal) {
+      return jsonResponse({ error: "This voice room is locked to new participants." }, 403);
+    }
     const { data: mute, error: muteError } = await caller
       .from("user_mutes")
       .select("muted_until")
@@ -112,8 +127,52 @@ Deno.serve(async (request) => {
       .maybeSingle();
     if (roomMuteError) return jsonResponse({ error: "Could not verify your voice room permissions." }, 403);
 
-    const canPublishAudio = !mute && !roomMute;
-    const canPublishVideo = true;
+    const canPublishAudio = room.can_publish_audio && !mute && !roomMute;
+    const canPublishVideo = room.can_publish_video;
+    const canPublishScreen = room.can_publish_screen;
+    const canPublishSources = [
+      ...(canPublishAudio ? [TrackSource.MICROPHONE] : []),
+      ...(canPublishVideo ? [TrackSource.CAMERA] : []),
+      ...(canPublishScreen ? [TrackSource.SCREEN_SHARE] : []),
+    ];
+
+    const roomService = new RoomServiceClient(livekitUrl, livekitApiKey, livekitApiSecret);
+    let activeRooms = await roomService.listRooms([roomName]);
+    if (!activeRooms.some((activeRoom) => activeRoom.name === roomName)) {
+      try {
+        await roomService.createRoom({
+          name: roomName,
+          ...(room.participant_limit ? { maxParticipants: room.participant_limit } : {}),
+          emptyTimeout: 300,
+        });
+      } catch (createError) {
+        activeRooms = await roomService.listRooms([roomName]);
+        if (!activeRooms.some((activeRoom) => activeRoom.name === roomName)) throw createError;
+      }
+    }
+    const participants = await roomService.listParticipants(roomName);
+    const isAlreadyParticipant = participants.some((participant) => participant.identity === userData.user.id);
+    if (room.is_locked && !isStaff && !isAlreadyParticipant) {
+      return jsonResponse({ error: "This voice room is locked to new participants." }, 403);
+    }
+    if (
+      room.participant_limit
+      && participants.length >= room.participant_limit
+      && !isAlreadyParticipant
+    ) {
+      return jsonResponse({ error: "This voice room is full." }, 409);
+    }
+    if (isRenewal && isAlreadyParticipant) {
+      await roomService.updateParticipant(roomName, userData.user.id, {
+        permission: {
+          canPublish: true,
+          canPublishSources,
+          canPublishData: false,
+          canSubscribe: true,
+        },
+      });
+    }
+
     const token = new AccessToken(livekitApiKey, livekitApiSecret, {
       identity: userData.user.id,
       ttl: "5m",
@@ -122,10 +181,7 @@ Deno.serve(async (request) => {
       roomJoin: true,
       room: roomName,
       canPublish: true,
-      canPublishSources: [
-        ...(canPublishAudio ? [TrackSource.MICROPHONE] : []),
-        TrackSource.CAMERA,
-      ],
+      canPublishSources,
       canPublishData: false,
       canSubscribe: true,
     });
@@ -135,6 +191,7 @@ Deno.serve(async (request) => {
       token: await token.toJwt(),
       canPublishAudio,
       canPublishVideo,
+      canPublishScreen,
       micMutedUntil: mute?.muted_until || null,
       micMutedReason: roomMute
         ? "A moderator muted you in this voice room."

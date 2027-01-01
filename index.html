@@ -9,8 +9,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./styles.css?v=20270104">
-    <script type="module" src="./app.js?v=20270104"></script>
+    <link rel="stylesheet" href="./styles.css?v=20270101-voice">
+    <script type="module" src="./app.js?v=20270101-voice"></script>
   </head>
   <body>
     <main class="app-shell">
@@ -139,6 +139,7 @@
                     <span>VOICE ROOM</span>
                     <h2 id="voice-room-name">General Voice</h2>
                     <p>In #<span id="voice-channel-name">the-commons</span></p>
+                    <p id="voice-room-description">Open to JellyFish members.</p>
                   </div>
                   <span class="voice-status" id="voice-status" role="status">Not connected</span>
                 </div>
@@ -153,7 +154,7 @@
                   </label>
                   <span class="voice-capacity" id="voice-capacity">Unlimited capacity</span>
                 </div>
-                <div class="voice-video-grid" id="voice-video-grid" aria-label="Participants sharing video" hidden></div>
+                <div class="voice-video-grid" id="voice-video-grid" aria-label="Participant cameras and screen shares" hidden></div>
                 <div class="voice-participants-heading">
                   <h3>People in voice</h3>
                   <span id="voice-participant-count">No one connected</span>
@@ -165,11 +166,81 @@
                   <button class="primary-button" id="voice-join-button" type="button">Join voice</button>
                   <button class="secondary-button" id="voice-mute-button" type="button" aria-pressed="false" hidden disabled>Turn mic on</button>
                   <button class="secondary-button" id="voice-camera-button" type="button" aria-pressed="false" hidden disabled>Turn camera on</button>
+                  <button class="secondary-button" id="voice-screen-share-button" type="button" aria-pressed="false" hidden disabled>Share screen</button>
                   <button class="secondary-button" id="voice-deafen-button" type="button" aria-pressed="false" hidden>Deafen</button>
                   <button class="danger-button" id="voice-leave-button" type="button" hidden>Leave voice</button>
                   <button class="secondary-button" id="voice-enable-audio" type="button" hidden>Enable audio</button>
                 </div>
                 <p class="voice-hint" id="voice-hint">Your microphone starts muted and your camera stays off. Browser permission is requested when you enable either one.</p>
+                <details class="voice-audio-settings">
+                  <summary>Audio settings</summary>
+                  <div class="voice-device-grid">
+                    <label class="form-field">
+                      <span>Microphone</span>
+                      <select id="voice-microphone-select">
+                        <option value="default">System default</option>
+                      </select>
+                    </label>
+                    <label class="form-field">
+                      <span>Speaker output</span>
+                      <select id="voice-speaker-select">
+                        <option value="default">System default</option>
+                      </select>
+                    </label>
+                    <label class="form-field voice-input-volume">
+                      <span>Input volume <output id="voice-input-volume-value" for="voice-input-volume">100%</output></span>
+                      <input id="voice-input-volume" type="range" min="0" max="200" step="5" value="100">
+                    </label>
+                  </div>
+                  <p class="voice-device-hint" id="voice-device-hint" role="status">Microphone and speaker selection depend on browser and device support.</p>
+                </details>
+                <details class="voice-room-management" id="voice-room-management" hidden>
+                  <summary>Manage voice rooms</summary>
+                  <div class="voice-room-management-actions">
+                    <p>Room changes are enforced by the voice service and database.</p>
+                    <button class="secondary-button" id="voice-room-create" type="button">Create room</button>
+                  </div>
+                  <form class="voice-room-form" id="voice-room-form">
+                    <label class="form-field">
+                      <span>Room name</span>
+                      <input id="voice-room-edit-name" type="text" maxlength="60" required>
+                    </label>
+                    <label class="form-field">
+                      <span>Description</span>
+                      <textarea id="voice-room-edit-description" maxlength="300" rows="2"></textarea>
+                    </label>
+                    <label class="form-field">
+                      <span>Visibility</span>
+                      <select id="voice-room-visibility">
+                        <option value="public">Public — all active members</option>
+                        <option value="private">Private — approved members only</option>
+                      </select>
+                    </label>
+                    <label class="form-field">
+                      <span>Participant limit (blank for unlimited)</span>
+                      <input id="voice-room-limit" type="number" min="1" max="1000" step="1" inputmode="numeric">
+                    </label>
+                    <fieldset class="voice-room-permissions">
+                      <legend>Room publishing permissions</legend>
+                      <label><input id="voice-room-allow-mic" type="checkbox"> Microphone</label>
+                      <label><input id="voice-room-allow-camera" type="checkbox"> Camera</label>
+                      <label><input id="voice-room-allow-screen" type="checkbox"> Screen sharing</label>
+                    </fieldset>
+                    <label class="form-field voice-room-member-access">
+                      <span>Approved members for private rooms</span>
+                      <select id="voice-room-members" multiple size="5"></select>
+                    </label>
+                    <label class="voice-room-lock">
+                      <input id="voice-room-locked" type="checkbox">
+                      <span>Lock room to new participants</span>
+                    </label>
+                    <div class="voice-room-form-actions">
+                      <button class="primary-button" id="voice-room-save" type="submit">Save room</button>
+                      <button class="danger-button" id="voice-room-delete" type="button">Delete unused room</button>
+                    </div>
+                  </form>
+                  <p class="voice-device-hint" id="voice-room-manage-status" role="status"></p>
+                </details>
               </section>
             </div>
           </section>
